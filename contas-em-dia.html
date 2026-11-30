@@ -4174,20 +4174,28 @@
       showAuthGate("O site está em manutenção. Volte daqui a pouco — seus dados estão guardados.");
       return;
     }
-    Promise.all([
-      serverList("transactions"),
-      serverList("goals"),
-      serverList("investments"),
-      serverList("cards"),
-    ].concat(COLECOES_NOVAS.map(function (c) { return serverList(c); }))).then(function (res) {
-      state.transactions = res[0];
-      state.goals = res[1];
-      state.investments = res[2];
-      state.cards = res[3];
-      COLECOES_NOVAS.forEach(function (c, i) { state[c] = res[4 + i]; });
-      state.dadosProntos = true;
-      gerarContasFixas();
-      render();
+    function carregarDadosIniciais() {
+      return Promise.all([
+        serverList("transactions"),
+        serverList("goals"),
+        serverList("investments"),
+        serverList("cards"),
+      ].concat(COLECOES_NOVAS.map(function (c) { return serverList(c); }))).then(function (res) {
+        state.transactions = res[0];
+        state.goals = res[1];
+        state.investments = res[2];
+        state.cards = res[3];
+        COLECOES_NOVAS.forEach(function (c, i) { state[c] = res[4 + i]; });
+        state.dadosProntos = true;
+        gerarContasFixas();
+        render();
+      });
+    }
+    // Logo após o login o banco às vezes ainda está "acordando" de um período
+    // ocioso (Neon/Supabase suspendem a conexão) e a primeira leitura falha à
+    // toa — por isso tenta mais uma vez, em silêncio, antes de assustar com o aviso.
+    carregarDadosIniciais().catch(function () {
+      return new Promise(function (resolve) { setTimeout(resolve, 1500); }).then(carregarDadosIniciais);
     }).catch(function (e) {
       setStorageAlert(true, "Entrei na conta, mas não consegui carregar seus dados: " +
         ((e && e.message) ? e.message : "tenta recarregar a página") + ".");

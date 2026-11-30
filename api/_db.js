@@ -191,8 +191,11 @@ function ensureSchema() {
 // numa conexão que já morreu do lado do banco, e dá erro 500 à toa. Repetir
 // a mesma consulta já resolve: o pool novo abre uma conexão nova de verdade.
 function conexaoMorreu(e) {
-  var codigos = ["ECONNRESET", "ETIMEDOUT", "EPIPE", "08006", "08003", "57P01"];
-  return !!e && (codigos.indexOf(e.code) !== -1 || /Connection terminated|server closed the connection|idle-in-transaction/i.test(e.message || ""));
+  var codigos = [
+    "ECONNRESET", "ETIMEDOUT", "EPIPE", "EAI_AGAIN",
+    "08000", "08001", "08003", "08004", "08006", "57P01", "57P02", "57P03", "XX000",
+  ];
+  return !!e && (codigos.indexOf(e.code) !== -1 || /Connection terminated|server closed the connection|idle-in-transaction|timeout exceeded when trying to connect|database system is starting up|database system is not yet accepting connections/i.test(e.message || ""));
 }
 
 async function query(text, params) {
