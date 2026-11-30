@@ -29,8 +29,13 @@ const FORMAS = {
   dinheiro: { nome: 'Dinheiro', badge: 'b-gray' },
   debito: { nome: 'Débito', badge: 'b-blue' },
   credito: { nome: 'Crédito', badge: 'b-purple' },
+  boleto: { nome: 'Boleto', badge: 'b-red' },
   misto: { nome: 'Misto', badge: 'b-amber' }
 };
+
+// Boleto não tem taxa de maquininha nem garantia de recebimento — por isso cada
+// parcela nasce com "pago: false" e o lojista marca ele mesmo na aba Boletos.
+const BOLETO_PARCELAS_MAX = 24;
 
 const PLATAFORMAS = ['OLX', 'Mercado Livre', 'Instagram', 'Facebook', 'WhatsApp', 'Indicação', 'Loja física'];
 
@@ -281,6 +286,18 @@ function somaDias(iso, dias) {
   return d.toLocaleDateString('sv-SE');
 }
 
+function somaMeses(iso, meses) {
+  const d = new Date(iso + 'T12:00:00');
+  d.setMonth(d.getMonth() + (Number(meses) || 0));
+  return d.toLocaleDateString('sv-SE');
+}
+
+// 1ª parcela do boleto vence um mês depois da venda — sem maquininha garantindo
+// o recebimento, é o lojista quem confere e marca cada uma como paga.
+function gerarBoletos(dataVenda, parcelas, parcelaValor) {
+  return Array.from({ length: parcelas }, (_, i) => ({ n: i + 1, vencimento: somaMeses(dataVenda, i + 1), valor: parcelaValor, pago: false }));
+}
+
 function garantiaAte(v) {
   return v.garantiaDias ? somaDias(v.data, v.garantiaDias) : null;
 }
@@ -294,7 +311,7 @@ function paradoBadge(dias) {
 function formaBadge(v) {
   if (v.pagamentos && v.pagamentos.length > 1) return v.pagamentos.map(formaBadge).join(' ');
   const f = FORMAS[v.forma] || { nome: v.forma, badge: 'b-gray' };
-  const extra = v.forma === 'credito' ? ` ${v.parcelas}x` : '';
+  const extra = (v.forma === 'credito' || v.forma === 'boleto') ? ` ${v.parcelas}x` : '';
   return `<span class="badge ${f.badge}">${f.nome}${extra}</span>`;
 }
 
@@ -308,16 +325,23 @@ function pagamentosDe(v) {
 
 function pagamentoLabel(v) {
   if (v.pagamentos && v.pagamentos.length > 1) {
-    return v.pagamentos.map(p => (FORMAS[p.forma] || { nome: p.forma }).nome + (p.forma === 'credito' && p.parcelas > 1 ? ` ${p.parcelas}x` : '')).join(' + ');
+    return v.pagamentos.map(p => (FORMAS[p.forma] || { nome: p.forma }).nome + ((p.forma === 'credito' || p.forma === 'boleto') && p.parcelas > 1 ? ` ${p.parcelas}x` : '')).join(' + ');
   }
-  return (FORMAS[v.forma] || { nome: v.forma }).nome + (v.forma === 'credito' && v.parcelas > 1 ? ` em ${v.parcelas}x de ${brl(v.parcelaValor)}` : '');
+  return (FORMAS[v.forma] || { nome: v.forma }).nome + ((v.forma === 'credito' || v.forma === 'boleto') && v.parcelas > 1 ? ` em ${v.parcelas}x de ${brl(v.parcelaValor)}` : '');
 }
 
 /* ---------- Cálculos ---------- */
 function taxaPara(forma, parcelas = 1) {
   const t = state.config.taxas;
   if (forma === 'credito') return num(t.credito[parcelas - 1] ?? t.credito[t.credito.length - 1]);
+  if (forma === 'boleto') return 0;
   return num(t[forma]);
+}
+
+function parcelasPara(form, forma) {
+  if (forma === 'credito') return Number(form.parcelas.value);
+  if (forma === 'boleto') return Number(form.parcelasBoleto.value);
+  return 1;
 }
 
 // preco = valor à vista combinado. Se repassar, o cliente paga a taxa e você recebe o preço cheio.
@@ -339,7 +363,7 @@ function calcVenda({ preco, forma, parcelas = 1, repassar }) {
     liquido,
     taxaValor: round2(cobrado - liquido),
     jurosCliente: round2(cobrado - preco),
-    parcelaValor: round2(cobrado / (forma === 'credito' ? parcelas : 1))
+    parcelaValor: round2(cobrado / ((forma === 'credito' || forma === 'boleto') ? parcelas : 1))
   };
 }
 
@@ -378,7 +402,8 @@ const ROUTES = {
   parcelamento: { title: 'Parcelamento & Juros', render: renderParcelamento },
   config: { title: 'Configurações', render: renderConfig },
   plataformas: { title: 'Plataformas', render: renderPlataformas },
-  insumos: { title: 'Insumos', render: renderInsumos }
+  insumos: { title: 'Insumos', render: renderInsumos },
+  boletos: { title: 'Boletos', render: renderBoletos }
 };
 
 const ui = {
@@ -867,7 +892,13 @@ function renderVendas() {
             <td>${fmtDate(v.data)}</td>
             <td><div class="cell-title">${esc(v.descricao)}</div><div class="cell-sub">${v.imei ? 'IMEI ' + esc(v.imei) : ''}${v.troca ? `${v.imei ? ' · ' : ''}troca: ${esc(v.troca.modelo)} (${brl(v.troca.valor)})` : ''}</div>${garantiaBadge(v)}</td>
             <td>${esc(v.cliente || '—')}<div class="cell-sub">${esc(v.telefone || '')}${v.plataforma ? `${v.telefone ? ' · ' : ''}${esc(v.plataforma)}` : ''}</div></td>
-            <td>${formaBadge(v)}${(() => { const cred = pagamentosDe(v).find(p => p.forma === 'credito'); return cred ? `<div class="cell-sub">${cred.parcelas}x ${brl(cred.parcelaValor)}${cred.repassar ? ' · juros repassado' : ''}</div>` : ''; })()}</td>
+            <td>${formaBadge(v)}${(() => {
+              const cred = pagamentosDe(v).find(p => p.forma === 'credito');
+              const credHtml = cred ? `<div class="cell-sub">${cred.parcelas}x ${brl(cred.parcelaValor)}${cred.repassar ? ' · juros repassado' : ''}</div>` : '';
+              const pagas = v.boletos ? v.boletos.filter(b => b.pago).length : 0;
+              const boletoHtml = v.boletos ? `<div class="cell-sub">${pagas}/${v.boletos.length} parcela(s) paga(s)</div>` : '';
+              return credHtml + boletoHtml;
+            })()}</td>
             <td class="num">${brl(v.cobrado)}</td>
             <td class="num neg">${v.taxaValor ? '-' + brl(v.taxaValor) : '—'}<div class="cell-sub">${v.taxaPct ? pct(v.taxaPct) : ''}</div></td>
             <td class="num">${brl(v.liquido)}</td>
@@ -926,6 +957,7 @@ function formVenda(aparelhoId) {
       </div>
       <div class="full form-grid" id="splitCampos" hidden></div>
       <label class="field" id="parcelasField" hidden>Parcelas (no crédito)<select name="parcelas">${Array.from({ length: max }, (_, i) => `<option value="${i + 1}">${i + 1}x (taxa ${pct(num(state.config.taxas.credito[i]))})</option>`).join('')}</select></label>
+      <label class="field" id="parcelasBoletoField" hidden>Parcelas (no boleto)<select name="parcelasBoleto">${Array.from({ length: BOLETO_PARCELAS_MAX }, (_, i) => `<option value="${i + 1}">${i + 1}x</option>`).join('')}</select></label>
       <label class="check full" id="repassarField"><input type="checkbox" name="repassar" checked> Repassar a taxa/juros da maquininha para o cliente</label>
       <div class="full summary" id="vendaResumo"></div>
       <datalist id="modelosTroca">${[...new Set(state.aparelhos.map(x => x.modelo).filter(Boolean))].map(m => `<option value="${esc(m)}">`).join('')}</datalist>
@@ -949,7 +981,7 @@ function calcVendaComTroca(form) {
   const restante = round2(preco - troca);
   const formas = formasMarcadas(form);
   const principal = formas[0] || 'pix';
-  const parcelas = formas.includes('credito') ? Number(form.parcelas.value) : 1;
+  const parcelas = parcelasPara(form, principal);
   const repassar = form.repassar.checked;
   let pagamentos;
   if (formas.length <= 1) {
@@ -959,7 +991,7 @@ function calcVendaComTroca(form) {
     pagamentos = formas.map(f => {
       const campo = form[`valor_${f}`];
       const valor = campo ? dinheiro(campo.value) : 0;
-      const p = f === 'credito' ? parcelas : 1;
+      const p = parcelasPara(form, f);
       const c0 = calcVenda({ preco: valor, forma: f, parcelas: p, repassar });
       return { forma: f, valor, parcelas: p, repassar: repassar && c0.taxaPct > 0, ...c0 };
     });
@@ -971,7 +1003,7 @@ function calcVendaComTroca(form) {
     liquido: round2(pagamentos.reduce((s, p) => s + p.liquido, 0)),
     taxaValor: round2(pagamentos.reduce((s, p) => s + p.taxaValor, 0)),
     jurosCliente: round2(pagamentos.reduce((s, p) => s + p.jurosCliente, 0)),
-    parcelaValor: (pagamentos.find(p => p.forma === 'credito') || {}).parcelaValor || 0
+    parcelaValor: (pagamentos.find(p => p.forma === 'credito' || p.forma === 'boleto') || {}).parcelaValor || 0
   };
   const forma = formas.length > 1 ? 'misto' : principal;
   return { preco, troca, restante, forma, formas, parcelas, pagamentos, somaValores, c };
@@ -1003,6 +1035,7 @@ function updateVendaResumo(form, trocouAparelho) {
   const { troca, formas, parcelas, pagamentos, somaValores, restante, c } = calcVendaComTroca(form);
   const brindes = dinheiro(form.brindes.value);
   $('#parcelasField').hidden = !formas.includes('credito');
+  $('#parcelasBoletoField').hidden = !formas.includes('boleto');
   $('#repassarField').hidden = !pagamentos.some(p => p.taxaPct > 0);
   const custoTotal = a.custo + brindes;
   const lucro = c.liquido + troca - custoTotal;
@@ -1010,9 +1043,9 @@ function updateVendaResumo(form, trocouAparelho) {
   const divergencia = formas.length > 1 ? round2(somaValores - restante) : 0;
   $('#vendaResumo').innerHTML = `
     ${troca ? `<div><span>Aparelho na troca</span><span>${brl(troca)}</span></div>` : ''}
-    ${formas.length > 1 ? pagamentos.map(p => `<div><span>${FORMAS[p.forma].nome}${p.forma === 'credito' ? ` ${p.parcelas}x de ${brl(p.parcelaValor)}` : ''}</span><b>${brl(p.cobrado)}</b></div>`).join('') : ''}
+    ${formas.length > 1 ? pagamentos.map(p => `<div><span>${FORMAS[p.forma].nome}${(p.forma === 'credito' || p.forma === 'boleto') ? ` ${p.parcelas}x de ${brl(p.parcelaValor)}` : ''}</span><b>${brl(p.cobrado)}</b></div>`).join('') : ''}
     ${divergencia ? `<div class="hint" style="color:var(--red)">A soma por forma ficou ${brl(Math.abs(divergencia))} ${divergencia > 0 ? 'acima' : 'abaixo'} do valor a pagar (${brl(restante)}).</div>` : ''}
-    <div><span>Cliente paga${troca ? ' (diferença)' : ''}</span><b>${brl(c.cobrado)}${formas.length === 1 && formas[0] === 'credito' ? ` <span class="muted">(${parcelas}x de ${brl(c.parcelaValor)})</span>` : ''}</b></div>
+    <div><span>Cliente paga${troca ? ' (diferença)' : ''}</span><b>${brl(c.cobrado)}${formas.length === 1 && (formas[0] === 'credito' || formas[0] === 'boleto') ? ` <span class="muted">(${parcelas}x de ${brl(c.parcelaValor)})</span>` : ''}</b></div>
     ${c.jurosCliente > 0 ? `<div><span>Juros cobrados do cliente</span><span>${brl(c.jurosCliente)}</span></div>` : ''}
     <div><span>Taxa da maquininha${formas.length === 1 ? ` (${pct(c.taxaPct)})` : ''}</span><span class="neg">${c.taxaValor ? '-' + brl(c.taxaValor) : '—'}</span></div>
     <div><span>Você recebe${troca ? ' em dinheiro' : ''}</span><b>${brl(c.liquido)}</b></div>
@@ -1042,6 +1075,8 @@ function salvarVenda(form) {
     forma, parcelas, repassar: !!f.repassar && pagamentos.some(p => p.taxaPct > 0), preco,
     pagamentos, ...c, custo: a.custo, brindes
   };
+  const boletoPag = pagamentos.find(p => p.forma === 'boleto');
+  if (boletoPag) v.boletos = gerarBoletos(v.data, boletoPag.parcelas, boletoPag.parcelaValor);
   if (troca) {
     // O usado entra no estoque com o valor abatido como custo — sem saída no
     // caixa, porque foi pago com o próprio aparelho vendido.
@@ -1153,7 +1188,7 @@ function mandarWhatsapp(id) {
   const texto = `Olá${v.cliente ? ', ' + v.cliente.split(' ')[0] : ''}! Obrigado pela compra na ${L.loja}.\n\n` +
     `*Recibo de venda* — ${fmtDate(v.data)}\nProduto: ${v.descricao}` + (v.imei ? `\nIMEI: ${v.imei}` : '') +
     (v.troca ? `\nTroca: ${v.troca.modelo} (− ${brl(v.troca.valor)})` : '') +
-    `\nTotal pago: ${brl(v.troca ? v.pagoDinheiro : v.cobrado)} (${v.pagamentos && v.pagamentos.length > 1 ? v.pagamentos.map(p => (FORMAS[p.forma] || { nome: p.forma }).nome + (p.forma === 'credito' && p.parcelas > 1 ? ' ' + p.parcelas + 'x' : '')).join(' + ') : (FORMAS[v.forma] || { nome: v.forma }).nome + (v.forma === 'credito' && v.parcelas > 1 ? ' ' + v.parcelas + 'x' : '')})` +
+    `\nTotal pago: ${brl(v.troca ? v.pagoDinheiro : v.cobrado)} (${pagamentoLabel(v)})` +
     (ate ? `\n\n*Garantia:* ${v.garantiaDias} dias, até ${fmtDate(ate)}.\n*Termo de garantia de ${v.cliente || 'cliente'}:*\n${termosCurtos(aplicarTokensTermos(L.termos || TERMOS_PADRAO, v))}` : '');
   window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(texto), '_blank', 'noopener');
 }
@@ -1291,6 +1326,51 @@ function salvarInsumo(form) {
   if (!(valor > 0)) return toast('Digite um valor maior que zero.');
   state.caixa.push({ id: uid(), data: f.data, tipo: 'saida', categoria: 'Insumos', descricao: f.descricao.trim() || 'Insumos', valor });
   save(); closeModal(); rerender(); toast('Gasto com insumos registrado.');
+}
+
+/* ---------- Boletos ---------- */
+// Lista todas as parcelas de boleto (de todas as vendas) vencendo no mês
+// escolhido, pra marcar mês a mês se o cliente pagou. Separado da aba Vendas
+// porque o lojista confere isso mensalmente, não venda por venda.
+function renderBoletos() {
+  const todas = [];
+  state.vendas.forEach(v => (v.boletos || []).forEach(b => todas.push({ v, b })));
+  const doMes = todas.filter(x => monthOf(x.b.vencimento) === ui.mes).sort((a, b) => a.b.vencimento.localeCompare(b.b.vencimento));
+  const pendentes = todas.filter(x => !x.b.pago);
+  const atrasados = pendentes.filter(x => x.b.vencimento < todayISO());
+  const totalMes = doMes.reduce((s, x) => s + x.b.valor, 0);
+  const totalPendente = pendentes.reduce((s, x) => s + x.b.valor, 0);
+  const totalAtrasado = atrasados.reduce((s, x) => s + x.b.valor, 0);
+  return `
+    <div class="grid kpis">
+      <div class="card kpi"><div class="label">Boletos no mês</div><div class="value">${brl(totalMes)}</div><div class="sub">${doMes.length} parcela(s)</div></div>
+      <div class="card kpi"><div class="label">Em aberto (todo período)</div><div class="value">${brl(totalPendente)}</div><div class="sub">${pendentes.length} parcela(s)</div></div>
+      <div class="card kpi accent"><div class="label">Atrasados</div><div class="value ${atrasados.length ? 'neg' : ''}">${brl(totalAtrasado)}</div><div class="sub">${atrasados.length} parcela(s)</div></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div class="toolbar">${monthPicker()}</div></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Vencimento</th><th>Cliente</th><th>Aparelho</th><th>Parcela</th><th class="num">Valor</th><th></th></tr></thead>
+        <tbody>
+          ${doMes.length ? doMes.map(({ v, b }) => `<tr>
+            <td>${!b.pago && b.vencimento < todayISO() ? `<b class="neg">${fmtDate(b.vencimento)} (atrasado)</b>` : fmtDate(b.vencimento)}</td>
+            <td>${esc(v.cliente || '—')}${v.telefone ? `<div class="cell-sub">${esc(v.telefone)}</div>` : ''}</td>
+            <td>${esc(v.descricao)}</td>
+            <td>${b.n}/${v.boletos.length}</td>
+            <td class="num">${brl(b.valor)}</td>
+            <td class="num"><label class="check"><input type="checkbox" data-action="marcar-boleto" data-venda="${v.id}" data-parcela="${b.n}" ${b.pago ? 'checked' : ''}> Pago</label></td>
+          </tr>`).join('') : `<tr><td colspan="6" class="empty">Nenhum boleto vencendo neste mês.</td></tr>`}
+        </tbody>
+      </table></div>
+    </div>`;
+}
+
+function marcarBoletoPago(vendaId, n, pago) {
+  const v = state.vendas.find(x => x.id === vendaId);
+  const b = v && v.boletos && v.boletos.find(x => x.n === n);
+  if (!b) return;
+  b.pago = pago;
+  save(); rerender();
 }
 
 /* ---------- Parcelamento & Juros ---------- */
@@ -1673,6 +1753,7 @@ document.addEventListener('input', e => {
 
 document.addEventListener('change', e => {
   if (e.target.dataset.action === 'importar' && e.target.files[0]) importar(e.target.files[0]);
+  if (e.target.dataset.action === 'marcar-boleto') return marcarBoletoPago(e.target.dataset.venda, Number(e.target.dataset.parcela), e.target.checked);
   if (e.target.form?.dataset.form === 'venda' && e.target.name === 'formas') updateFormasSplit(e.target.form);
   if (e.target.form?.dataset.form === 'venda') updateVendaResumo(e.target.form, e.target.name === 'aparelhoId');
   if (e.target.form?.dataset.form === 'brinde' && e.target.name === 'tipo') {
