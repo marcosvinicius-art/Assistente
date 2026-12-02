@@ -1350,7 +1350,7 @@ function renderBoletos() {
     <div class="card">
       <div class="card-head"><div class="toolbar">${monthPicker()}</div></div>
       <div class="table-wrap"><table>
-        <thead><tr><th>Vencimento</th><th>Cliente</th><th>Aparelho</th><th>Parcela</th><th class="num">Valor</th><th></th></tr></thead>
+        <thead><tr><th>Vencimento</th><th>Cliente</th><th>Aparelho</th><th>Parcela</th><th class="num">Valor</th><th>Data pagamento</th><th></th></tr></thead>
         <tbody>
           ${doMes.length ? doMes.map(({ v, b }) => `<tr>
             <td>${!b.pago && b.vencimento < todayISO() ? `<b class="neg">${fmtDate(b.vencimento)} (atrasado)</b>` : fmtDate(b.vencimento)}</td>
@@ -1358,8 +1358,9 @@ function renderBoletos() {
             <td>${esc(v.descricao)}</td>
             <td>${b.n}/${v.boletos.length}</td>
             <td class="num">${brl(b.valor)}</td>
+            <td><input type="date" data-action="data-boleto" data-venda="${v.id}" data-parcela="${b.n}" value="${b.dataPagamento || ''}"></td>
             <td class="num"><label class="check"><input type="checkbox" data-action="marcar-boleto" data-venda="${v.id}" data-parcela="${b.n}" ${b.pago ? 'checked' : ''}> Pago</label></td>
-          </tr>`).join('') : `<tr><td colspan="6" class="empty">Nenhum boleto vencendo neste mês.</td></tr>`}
+          </tr>`).join('') : `<tr><td colspan="7" class="empty">Nenhum boleto vencendo neste mês.</td></tr>`}
         </tbody>
       </table></div>
     </div>`;
@@ -1370,6 +1371,14 @@ function marcarBoletoPago(vendaId, n, pago) {
   const b = v && v.boletos && v.boletos.find(x => x.n === n);
   if (!b) return;
   b.pago = pago;
+  save(); rerender();
+}
+
+function definirDataBoleto(vendaId, n, data) {
+  const v = state.vendas.find(x => x.id === vendaId);
+  const b = v && v.boletos && v.boletos.find(x => x.n === n);
+  if (!b) return;
+  b.dataPagamento = data || null;
   save(); rerender();
 }
 
@@ -1754,6 +1763,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   if (e.target.dataset.action === 'importar' && e.target.files[0]) importar(e.target.files[0]);
   if (e.target.dataset.action === 'marcar-boleto') return marcarBoletoPago(e.target.dataset.venda, Number(e.target.dataset.parcela), e.target.checked);
+  if (e.target.dataset.action === 'data-boleto') return definirDataBoleto(e.target.dataset.venda, Number(e.target.dataset.parcela), e.target.value);
   if (e.target.form?.dataset.form === 'venda' && e.target.name === 'formas') updateFormasSplit(e.target.form);
   if (e.target.form?.dataset.form === 'venda') updateVendaResumo(e.target.form, e.target.name === 'aparelhoId');
   if (e.target.form?.dataset.form === 'brinde' && e.target.name === 'tipo') {
