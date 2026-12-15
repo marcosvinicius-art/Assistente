@@ -384,7 +384,7 @@ function resumoMes(ym) {
   const taxas = vendas.reduce((s, v) => s + v.taxaValor, 0);
   const juros = vendas.reduce((s, v) => s + v.jurosCliente, 0);
   const despesas = state.caixa
-    .filter(l => l.tipo === 'saida' && l.categoria === 'Despesa' && monthOf(l.data) === ym)
+    .filter(l => l.tipo === 'saida' && (l.categoria === 'Despesa' || l.categoria === 'Insumos') && monthOf(l.data) === ym)
     .reduce((s, l) => s + l.valor, 0);
   const compras = state.aparelhos
     .filter(a => monthOf(a.dataCompra) === ym)
@@ -1242,13 +1242,19 @@ function renderCaixa() {
   const sai = doMes.filter(l => l.tipo === 'saida').reduce((s, l) => s + l.valor, 0);
   const porCat = {};
   doMes.forEach(l => { porCat[l.categoria] = (porCat[l.categoria] || 0) + (l.tipo === 'entrada' ? l.valor : -l.valor); });
+  // Saldo de abertura = tudo que foi lançado antes do dia 1º do mês escolhido.
+  const inicio = state.caixa.filter(l => l.data < ui.mes + '-01')
+    .reduce((s, l) => s + (l.tipo === 'entrada' ? l.valor : -l.valor), 0);
+  const fim = inicio + ent - sai;
+  const atual = ui.mes === monthOf(todayISO());
+  const r = resumoMes(ui.mes);
 
   return `
     <div class="grid kpis">
-      <div class="card kpi accent"><div class="label">Saldo em caixa</div><div class="value">${brl(saldo)}</div><div class="sub">Disponível para comprar aparelhos</div></div>
-      <div class="card kpi"><div class="label">Entradas no mês</div><div class="value pos">${brl(ent)}</div></div>
-      <div class="card kpi"><div class="label">Saídas no mês</div><div class="value neg">${brl(sai)}</div></div>
-      <div class="card kpi"><div class="label">Resultado do mês</div><div class="value ${ent - sai >= 0 ? 'pos' : 'neg'}">${brl(ent - sai)}</div></div>
+      <div class="card kpi"><div class="label">Começou o mês com</div><div class="value">${brl(inicio)}</div><div class="sub">Saldo em 1º de ${monthLabel(ui.mes)}</div></div>
+      <div class="card kpi"><div class="label">Entradas no mês</div><div class="value pos">+${brl(ent)}</div></div>
+      <div class="card kpi"><div class="label">Saídas no mês</div><div class="value neg">-${brl(sai)}</div></div>
+      <div class="card kpi accent"><div class="label">${atual ? 'Saldo em caixa hoje' : 'Terminou o mês com'}</div><div class="value">${brl(atual ? saldo : fim)}</div><div class="sub">${atual ? 'Disponível para comprar aparelhos' : 'Saldo no último dia do mês'}</div></div>
     </div>
     <div class="grid cols-3-1">
       <div class="card">
@@ -1270,7 +1276,14 @@ function renderCaixa() {
         </table></div>
       </div>
       <div class="card">
-        <div class="card-head"><div><h3>Por categoria</h3><p>${monthLabel(ui.mes)}</p></div></div>
+        <div class="card-head"><div><h3>Lucro do mês</h3><p>${monthLabel(ui.mes)}</p></div></div>
+        <div class="summary">
+          <div><span>Lucro das vendas (${r.vendas.length})</span><b class="${r.lucro >= 0 ? 'pos' : 'neg'}">${brl(r.lucro)}</b></div>
+          ${r.despesas ? `<div><span>Despesas e insumos</span><span class="neg">-${brl(r.despesas)}</span></div>` : ''}
+          <div class="total"><span>Lucro líquido</span><span class="${r.lucroLiquido >= 0 ? 'pos' : 'neg'}">${brl(r.lucroLiquido)}</span></div>
+        </div>
+        <p class="hint" style="margin-top:10px">O caixa não sobe igual ao lucro: dinheiro de aparelho comprado e ainda não vendido está no estoque, e aportes, retiradas e sinais de cliente mexem no caixa sem ser lucro.</p>
+        <div class="card-head" style="margin-top:18px"><div><h3>Por categoria</h3><p>${monthLabel(ui.mes)}</p></div></div>
         ${Object.keys(porCat).length ? `<div class="summary">${Object.entries(porCat).map(([k, v]) => `<div><span>${esc(k)}</span><b class="${v >= 0 ? 'pos' : 'neg'}">${brl(v)}</b></div>`).join('')}</div>` : '<p class="hint">Sem movimentação.</p>'}
         <p class="hint" style="margin-top:14px">Compras de aparelhos e vendas entram no caixa automaticamente. Use “Lançamento” para aportes, despesas (aluguel, frete…), insumos (sacola, adesivo, embalagem…) e retiradas.</p>
       </div>
