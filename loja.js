@@ -722,7 +722,7 @@ function renderEstoque() {
             const dias = venda ? daysBetween(a.dataCompra, venda.data) : daysBetween(a.dataCompra);
             return `<tr>
               <td><div class="cell-title">${esc(nomeAparelho(a))}</div><div class="cell-sub">${esc(a.cor || '')}${a.imei ? ' · IMEI ' + esc(a.imei) : ''}</div>${a.anuncios && a.anuncios.length ? `<span class="badge b-gray" title="${a.anuncios.map(esc).join(', ')}">📣 ${a.anuncios.length} plataforma${a.anuncios.length > 1 ? 's' : ''}</span>` : ''}</td>
-              <td>${a.condicao ? `<span class="badge b-gray">${esc(a.condicao)}</span>` : ''}${a.origem === 'troca' ? ' <span class="badge b-amber">troca</span>' : ''}${a.bateria ? ` <span class="cell-sub">🔋${esc(a.bateria)}%</span>` : ''}</td>
+              <td>${a.condicao ? `<span class="badge b-gray">${esc(a.condicao)}</span>` : ''}${a.origem === 'troca' ? ' <span class="badge b-amber">troca</span>' : ''}${a.sinal && a.status !== 'vendido' ? ` <span class="badge b-blue" title="${esc(a.sinal.cliente || '')}">sinal ${brl(a.sinal.valor)}</span>` : ''}${a.bateria ? ` <span class="cell-sub">🔋${esc(a.bateria)}%</span>` : ''}</td>
               <td>${fmtDate(a.dataCompra)}<div class="cell-sub">${esc(a.fornecedor || '')}</div></td>
               <td>${venda ? `<span class="badge b-blue">Vendido em ${dias}d</span>` : paradoBadge(dias)}</td>
               <td class="num">${brl(a.custo)}</td>
@@ -768,6 +768,12 @@ function formAparelho(a) {
         </div>
       </div>
       ${ed ? '' : `<label class="check full"><input type="checkbox" name="descontar" checked> Descontar o valor do caixa (saída "Compra de aparelho")</label>`}
+      ${a.status === 'vendido' ? '' : `<label class="check full"><input type="checkbox" name="temSinal" ${a.sinal ? 'checked' : ''}> Cliente adiantou parte do dinheiro (encomenda)</label>
+      <div class="full form-grid" id="sinalCampos" ${a.sinal ? '' : 'hidden'}>
+        <label class="field">Valor adiantado<input name="sinalValor" ${ATTR_DINHEIRO} value="${campoDinheiro(a.sinal?.valor)}"></label>
+        <label class="field">Cliente<input name="sinalCliente" value="${esc(a.sinal?.cliente)}"></label>
+        <p class="hint full">O adiantamento entra no caixa e a compra sai inteira — o caixa só banca a diferença. Na venda, esse valor já aparece como pago.</p>
+      </div>`}
     </div>
     <datalist id="marcas">${['Apple', 'Samsung', 'Xiaomi', 'Motorola', 'Realme', 'Poco', 'Google', 'Asus'].map(m => `<option value="${m}">`).join('')}</datalist>
     <div class="form-actions"><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">${ed ? 'Salvar' : 'Cadastrar compra'}</button></div>
@@ -775,6 +781,7 @@ function formAparelho(a) {
 }
 
 function updatePrevLucro(form) {
+  if (form.temSinal) $('#sinalCampos').hidden = !form.temSinal.checked;
   $('#imeiAviso').textContent = avisoImei(form.imei.value, form.dataset.id);
   const c = dinheiro(form.custo.value), p = dinheiro(form.precoVenda.value);
   $('#prevLucro').innerHTML = `<div><span>Lucro previsto</span><b class="${p - c >= 0 ? 'pos' : 'neg'}">${brl(p - c)}</b></div><div><span>Margem</span><b>${pct(p ? ((p - c) / p) * 100 : 0)}</b></div>`;
@@ -792,11 +799,15 @@ function salvarAparelho(form) {
   const aviso = avisoImei(dados.imei, id);
   if (/Já existe/.test(aviso)) return toast(aviso);
   if (aviso && !confirm(aviso + '\n\nSalvar assim mesmo?')) return;
+  const sinalValor = f.temSinal ? dinheiro(f.sinalValor) : 0;
+  if (f.temSinal && !(sinalValor > 0)) return toast('Digite o valor que o cliente adiantou.');
+  if (form.temSinal) dados.sinal = sinalValor ? { valor: sinalValor, cliente: (f.sinalCliente || '').trim() } : null;
   if (id) {
     const a = state.aparelhos.find(x => x.id === id);
     Object.assign(a, dados);
     const l = state.caixa.find(x => x.ref === 'compra:' + id);
     if (l) Object.assign(l, { valor: a.custo, data: a.dataCompra, descricao: 'Compra ' + nomeAparelho(a) });
+    if (form.temSinal) sincronizarSinal(a);
     const v = state.vendas.find(x => x.aparelhoId === id);
     if (v) Object.assign(v, { custo: a.custo, lucro: round2(v.liquido - a.custo), dataCompra: a.dataCompra, descricao: nomeAparelho(a) });
     toast('Aparelho atualizado.');
@@ -806,9 +817,21 @@ function salvarAparelho(form) {
     if (f.descontar) {
       state.caixa.push({ id: uid(), data: a.dataCompra, tipo: 'saida', categoria: 'Compra de aparelho', descricao: 'Compra ' + nomeAparelho(a), valor: a.custo, ref: 'compra:' + a.id });
     }
+    sincronizarSinal(a);
     toast('Compra cadastrada.');
   }
   save(); closeModal(); rerender();
+}
+
+// Encomenda: o cliente adianta parte do dinheiro e a loja junta com o caixa
+// para comprar o aparelho. O adiantamento é uma entrada própria no caixa
+// (ref "sinal:"), e na venda é abatido do que o cliente ainda paga.
+function sincronizarSinal(a) {
+  const l = state.caixa.find(x => x.ref === 'sinal:' + a.id);
+  if (!a.sinal) { if (l) state.caixa = state.caixa.filter(x => x !== l); return; }
+  const dados = { valor: a.sinal.valor, data: l ? l.data : a.dataCompra, descricao: 'Sinal ' + nomeAparelho(a) + (a.sinal.cliente ? ' — ' + a.sinal.cliente : '') };
+  if (l) Object.assign(l, dados);
+  else state.caixa.push({ id: uid(), tipo: 'entrada', categoria: 'Sinal de cliente', ref: 'sinal:' + a.id, ...dados });
 }
 
 // Brindes (capinha, película, fone…) não entram no estoque como aparelho:
@@ -842,9 +865,9 @@ function salvarBrinde(form) {
 
 function excluirAparelho(id) {
   const a = state.aparelhos.find(x => x.id === id);
-  if (!confirm(`Excluir ${nomeAparelho(a)}? O lançamento de compra no caixa também será removido.`)) return;
+  if (!confirm(`Excluir ${nomeAparelho(a)}? O lançamento de compra${a.sinal ? ' e o sinal do cliente' : ''} no caixa também ${a.sinal ? 'serão removidos' : 'será removido'}.`)) return;
   state.aparelhos = state.aparelhos.filter(x => x.id !== id);
-  state.caixa = state.caixa.filter(x => x.ref !== 'compra:' + id);
+  state.caixa = state.caixa.filter(x => x.ref !== 'compra:' + id && x.ref !== 'sinal:' + id);
   save(); rerender(); toast('Aparelho excluído.');
 }
 
@@ -932,7 +955,7 @@ function formVenda(aparelhoId) {
       <label class="field full">Aparelho<select name="aparelhoId" required>${est.map(a => `<option value="${a.id}" ${a.id === sel.id ? 'selected' : ''}>${esc(nomeAparelho(a))} ${a.cor ? '· ' + esc(a.cor) : ''} — custo ${brl(a.custo)}</option>`).join('')}</select></label>
       <label class="field">Data da venda<input name="data" type="date" value="${todayISO()}" required></label>
       <label class="field">Preço à vista<input name="preco" ${ATTR_DINHEIRO} value="${campoDinheiro(sel.precoVenda || '')}" required></label>
-      <label class="field">Cliente<input name="cliente"></label>
+      <label class="field">Cliente<input name="cliente" value="${esc(sel.sinal?.cliente)}"></label>
       <label class="field">WhatsApp do cliente<input name="telefone" type="tel" placeholder="(11) 99999-9999"></label>
       <label class="field">CPF (opcional)<input name="cpf" inputmode="numeric"></label>
       <label class="field">Onde anunciou<input name="plataforma" list="plataformas" placeholder="Ex.: OLX, Instagram…"></label>
@@ -978,7 +1001,8 @@ function formasMarcadas(form) {
 function calcVendaComTroca(form) {
   const preco = dinheiro(form.preco.value);
   const troca = form.temTroca.checked ? Math.min(dinheiro(form.trocaValor.value), preco) : 0;
-  const restante = round2(preco - troca);
+  const sinal = sinalDaVenda(form, preco - troca);
+  const restante = round2(preco - troca - sinal);
   const formas = formasMarcadas(form);
   const principal = formas[0] || 'pix';
   const parcelas = parcelasPara(form, principal);
@@ -1006,7 +1030,12 @@ function calcVendaComTroca(form) {
     parcelaValor: (pagamentos.find(p => p.forma === 'credito' || p.forma === 'boleto') || {}).parcelaValor || 0
   };
   const forma = formas.length > 1 ? 'misto' : principal;
-  return { preco, troca, restante, forma, formas, parcelas, pagamentos, somaValores, c };
+  return { preco, troca, sinal, restante, forma, formas, parcelas, pagamentos, somaValores, c };
+}
+
+function sinalDaVenda(form, teto) {
+  const a = state.aparelhos.find(x => x.id === form.aparelhoId.value);
+  return a && a.sinal ? round2(Math.max(0, Math.min(a.sinal.valor, teto))) : 0;
 }
 
 // Refaz os campos de valor por forma sempre que o conjunto de formas marcadas
@@ -1017,7 +1046,7 @@ function updateFormasSplit(form) {
   if (formas.length <= 1) { el.hidden = true; el.innerHTML = ''; return; }
   const preco = dinheiro(form.preco.value);
   const troca = form.temTroca.checked ? Math.min(dinheiro(form.trocaValor.value), preco) : 0;
-  const restante = round2(preco - troca);
+  const restante = round2(preco - troca - sinalDaVenda(form, preco - troca));
   const base = Math.floor((restante / formas.length) * 100) / 100;
   el.hidden = false;
   el.innerHTML = `<p class="hint full">Dividindo ${brl(restante)} entre as formas marcadas — ajuste o valor de cada uma, se precisar.</p>` +
@@ -1029,26 +1058,30 @@ function updateFormasSplit(form) {
 
 function updateVendaResumo(form, trocouAparelho) {
   const a = state.aparelhos.find(x => x.id === form.aparelhoId.value);
-  if (trocouAparelho) form.preco.value = campoDinheiro(a.precoVenda || '');
+  if (trocouAparelho) {
+    form.preco.value = campoDinheiro(a.precoVenda || '');
+    if (a.sinal?.cliente && !form.cliente.value.trim()) form.cliente.value = a.sinal.cliente;
+  }
   $('#trocaCampos').hidden = !form.temTroca.checked;
   $('#trocaImeiAviso').textContent = form.temTroca.checked ? avisoImei(form.trocaImei.value) : '';
-  const { troca, formas, parcelas, pagamentos, somaValores, restante, c } = calcVendaComTroca(form);
+  const { troca, sinal, formas, parcelas, pagamentos, somaValores, restante, c } = calcVendaComTroca(form);
   const brindes = dinheiro(form.brindes.value);
   $('#parcelasField').hidden = !formas.includes('credito');
   $('#parcelasBoletoField').hidden = !formas.includes('boleto');
   $('#repassarField').hidden = !pagamentos.some(p => p.taxaPct > 0);
   const custoTotal = a.custo + brindes;
-  const lucro = c.liquido + troca - custoTotal;
-  const total = c.cobrado + troca;
+  const lucro = c.liquido + troca + sinal - custoTotal;
+  const total = c.cobrado + troca + sinal;
   const divergencia = formas.length > 1 ? round2(somaValores - restante) : 0;
   $('#vendaResumo').innerHTML = `
     ${troca ? `<div><span>Aparelho na troca</span><span>${brl(troca)}</span></div>` : ''}
+    ${sinal ? `<div><span>Sinal já pago pelo cliente (já está no caixa)</span><span>${brl(sinal)}</span></div>` : ''}
     ${formas.length > 1 ? pagamentos.map(p => `<div><span>${FORMAS[p.forma].nome}${(p.forma === 'credito' || p.forma === 'boleto') ? ` ${p.parcelas}x de ${brl(p.parcelaValor)}` : ''}</span><b>${brl(p.cobrado)}</b></div>`).join('') : ''}
     ${divergencia ? `<div class="hint" style="color:var(--red)">A soma por forma ficou ${brl(Math.abs(divergencia))} ${divergencia > 0 ? 'acima' : 'abaixo'} do valor a pagar (${brl(restante)}).</div>` : ''}
-    <div><span>Cliente paga${troca ? ' (diferença)' : ''}</span><b>${brl(c.cobrado)}${formas.length === 1 && (formas[0] === 'credito' || formas[0] === 'boleto') ? ` <span class="muted">(${parcelas}x de ${brl(c.parcelaValor)})</span>` : ''}</b></div>
+    <div><span>Cliente paga${troca || sinal ? ' (diferença)' : ''}</span><b>${brl(c.cobrado)}${formas.length === 1 && (formas[0] === 'credito' || formas[0] === 'boleto') ? ` <span class="muted">(${parcelas}x de ${brl(c.parcelaValor)})</span>` : ''}</b></div>
     ${c.jurosCliente > 0 ? `<div><span>Juros cobrados do cliente</span><span>${brl(c.jurosCliente)}</span></div>` : ''}
     <div><span>Taxa da maquininha${formas.length === 1 ? ` (${pct(c.taxaPct)})` : ''}</span><span class="neg">${c.taxaValor ? '-' + brl(c.taxaValor) : '—'}</span></div>
-    <div><span>Você recebe${troca ? ' em dinheiro' : ''}</span><b>${brl(c.liquido)}</b></div>
+    <div><span>Você recebe${troca ? ' em dinheiro' : ''}${sinal ? ' agora' : ''}</span><b>${brl(c.liquido)}</b></div>
     <div><span>Custo do aparelho (CMV)</span><span>-${brl(a.custo)}</span></div>
     ${brindes ? `<div><span>Brindes para o cliente</span><span>-${brl(brindes)}</span></div>
     <div><span>Valor total da compra (aparelho + brindes)</span><b>${brl(custoTotal)}</b></div>` : ''}
@@ -1058,7 +1091,7 @@ function updateVendaResumo(form, trocouAparelho) {
 function salvarVenda(form) {
   const f = Object.fromEntries(new FormData(form));
   const a = state.aparelhos.find(x => x.id === f.aparelhoId);
-  const { preco, troca, forma, formas, parcelas, pagamentos, somaValores, restante, c } = calcVendaComTroca(form);
+  const { preco, troca, sinal, forma, formas, parcelas, pagamentos, somaValores, restante, c } = calcVendaComTroca(form);
   if (!formas.length) return toast('Marque pelo menos uma forma de pagamento.');
   if (formas.length > 1 && Math.abs(somaValores - restante) > 0.01) {
     return toast(`A soma dos valores por forma (${brl(somaValores)}) não bate com o valor a pagar (${brl(restante)}).`);
@@ -1088,9 +1121,15 @@ function salvarVenda(form) {
     };
     state.aparelhos.push(usado);
     v.troca = { aparelhoId: usado.id, modelo: nomeAparelho(usado), cor: usado.cor, imei: usado.imei, valor: troca };
-    v.pagoDinheiro = c.cobrado;
+    v.pagoDinheiro = round2(c.cobrado + sinal);
     v.cobrado = round2(c.cobrado + troca);
     v.liquido = round2(c.liquido + troca);
+  }
+  if (sinal) {
+    // O sinal já entrou no caixa na compra; aqui só conta como pago.
+    v.sinal = sinal;
+    v.cobrado = round2(v.cobrado + sinal);
+    v.liquido = round2(v.liquido + sinal);
   }
   v.lucro = round2(v.liquido - a.custo - brindes);
   state.vendas.push(v);
@@ -1161,6 +1200,7 @@ function imprimirRecibo(id) {
     <table>
       <tr><th>Produto</th><th>IMEI</th><th>Valor</th></tr>
       <tr><td>${esc(v.descricao)}${v.condicao ? ' (' + esc(v.condicao) + ')' : ''}</td><td>${esc(v.imei || '—')}</td><td>${brl(v.cobrado)}</td></tr>
+      ${v.sinal ? `<tr><td colspan="2">Sinal pago antecipadamente (incluído no total pago)</td><td>${brl(v.sinal)}</td></tr>` : ''}
       ${v.troca ? `<tr><td>Aparelho recebido na troca: ${esc(v.troca.modelo)}${v.troca.cor ? ' · ' + esc(v.troca.cor) : ''}</td><td>${esc(v.troca.imei || '—')}</td><td>− ${brl(v.troca.valor)}</td></tr>` : ''}
       <tr class="r-total"><td colspan="2">Total pago (${esc(pagamento)})</td><td>${brl(pago)}</td></tr>
     </table>
@@ -1188,6 +1228,7 @@ function mandarWhatsapp(id) {
   const texto = `Olá${v.cliente ? ', ' + v.cliente.split(' ')[0] : ''}! Obrigado pela compra na ${L.loja}.\n\n` +
     `*Recibo de venda* — ${fmtDate(v.data)}\nProduto: ${v.descricao}` + (v.imei ? `\nIMEI: ${v.imei}` : '') +
     (v.troca ? `\nTroca: ${v.troca.modelo} (− ${brl(v.troca.valor)})` : '') +
+    (v.sinal ? `\nSinal pago antes: ${brl(v.sinal)}` : '') +
     `\nTotal pago: ${brl(v.troca ? v.pagoDinheiro : v.cobrado)} (${pagamentoLabel(v)})` +
     (ate ? `\n\n*Garantia:* ${v.garantiaDias} dias, até ${fmtDate(ate)}.\n*Termo de garantia de ${v.cliente || 'cliente'}:*\n${termosCurtos(aplicarTokensTermos(L.termos || TERMOS_PADRAO, v))}` : '');
   window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(texto), '_blank', 'noopener');
