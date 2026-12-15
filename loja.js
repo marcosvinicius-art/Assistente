@@ -410,6 +410,12 @@ const ui = {
   mes: currentMonth(),
   estoqueFiltro: 'estoque',
   estoqueBusca: '',
+  estoqueVisao: 'itens',
+  estoqueCondicao: '',
+  estoqueMarca: '',
+  estoqueOrigem: '',
+  estoqueOrdem: 'entrada',
+  estoqueDir: 'asc',
   vendaForma: '',
   vendaPlataforma: '',
   vendaBusca: '',
@@ -681,64 +687,186 @@ function faixasParado(est) {
 }
 
 /* ---------- Estoque ---------- */
-function renderEstoque() {
-  const busca = ui.estoqueBusca.toLowerCase();
-  let lista = state.aparelhos.filter(a => ui.estoqueFiltro === 'todos' || a.status === ui.estoqueFiltro);
-  if (busca) lista = lista.filter(a => [nomeAparelho(a), a.cor, a.imei, a.fornecedor].join(' ').toLowerCase().includes(busca));
-  lista.sort((a, b) => a.dataCompra.localeCompare(b.dataCompra));
+// Código interno curto e estável, tirado do id (o id não muda nunca).
+function codigoAparelho(a) {
+  return 'AP-' + String(a.id).replace(/-/g, '').slice(0, 6).toUpperCase();
+}
 
+// Lista do estoque com os filtros da barra (situação, busca, condição, marca, origem).
+function estoqueFiltrado(situacao = ui.estoqueFiltro) {
+  const busca = ui.estoqueBusca.toLowerCase();
+  return state.aparelhos.filter(a =>
+    (situacao === 'todos' || a.status === situacao) &&
+    (!ui.estoqueCondicao || a.condicao === ui.estoqueCondicao) &&
+    (!ui.estoqueMarca || (a.marca || 'Sem marca') === ui.estoqueMarca) &&
+    (!ui.estoqueOrigem || (a.origem === 'troca' ? 'troca' : 'compra') === ui.estoqueOrigem) &&
+    (!busca || [codigoAparelho(a), nomeAparelho(a), a.cor, a.imei, a.fornecedor].join(' ').toLowerCase().includes(busca)));
+}
+
+// Uma linha por aparelho, já com venda, preço, lucro e dias calculados — é o
+// que a tabela, a ordenação e o CSV usam.
+function linhaEstoque(a) {
+  const venda = a.status === 'vendido' ? state.vendas.find(v => v.aparelhoId === a.id) : null;
+  const preco = venda ? venda.cobrado : a.precoVenda || 0;
+  const lucro = venda ? venda.lucro : preco - a.custo;
+  const dias = venda ? daysBetween(a.dataCompra, venda.data) : daysBetween(a.dataCompra);
+  return { a, venda, codigo: codigoAparelho(a), produto: nomeAparelho(a), preco, lucro, dias, margem: preco ? (lucro / preco) * 100 : 0 };
+}
+
+const COLUNAS_ESTOQUE = {
+  codigo: l => l.codigo, produto: l => l.produto.toLowerCase(), condicao: l => l.a.condicao || '',
+  entrada: l => l.a.dataCompra, dias: l => l.dias, custo: l => l.a.custo, preco: l => l.preco,
+  lucro: l => l.lucro, margem: l => l.margem
+};
+
+function renderEstoque() {
   const est = emEstoque();
   const custo = est.reduce((s, a) => s + a.custo, 0);
   const prev = est.reduce((s, a) => s + (a.precoVenda || 0), 0);
   const diasMedio = est.length ? est.reduce((s, a) => s + daysBetween(a.dataCompra), 0) / est.length : 0;
+  const parados = est.filter(a => daysBetween(a.dataCompra) >= state.config.diasAlerta).length;
+  const semPreco = est.filter(a => !a.precoVenda).length;
+  const visao = ui.estoqueVisao;
+  const opcoes = (bind, todos, lista) => `<select data-bind="${bind}"><option value="">${todos}</option>${lista.map(([v, n]) => `<option value="${esc(v)}" ${ui[bind] === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+  const marcas = [...new Set(state.aparelhos.map(a => a.marca || 'Sem marca'))].sort();
+  const filtrando = ui.estoqueBusca || ui.estoqueCondicao || ui.estoqueMarca || ui.estoqueOrigem;
 
   return `
     <div class="grid kpis">
-      <div class="card kpi"><div class="label">Aparelhos em estoque</div><div class="value">${est.length}</div><div class="sub">Tempo médio parado: ${Math.round(diasMedio)} dias</div></div>
-      <div class="card kpi"><div class="label">Total investido</div><div class="value">${brl(custo)}</div><div class="sub">Preço de custo</div></div>
-      <div class="card kpi"><div class="label">Venda prevista</div><div class="value">${brl(prev)}</div><div class="sub">Preço de venda cadastrado</div></div>
+      <div class="card kpi"><div class="label">Itens em estoque</div><div class="value">${est.length}</div><div class="sub">Tempo médio parado: ${Math.round(diasMedio)} dias</div></div>
+      <div class="card kpi"><div class="label">Valor em estoque (custo)</div><div class="value">${brl(custo)}</div><div class="sub">Dinheiro empatado</div></div>
+      <div class="card kpi"><div class="label">Valor de venda</div><div class="value">${brl(prev)}</div><div class="sub">${semPreco ? `${semPreco} item(ns) sem preço` : 'Preço cadastrado'}</div></div>
       <div class="card kpi"><div class="label">Lucro previsto</div><div class="value ${prev - custo >= 0 ? 'pos' : 'neg'}">${brl(prev - custo)}</div><div class="sub">Margem ${pct(prev ? ((prev - custo) / prev) * 100 : 0)}</div></div>
+      <div class="card kpi"><div class="label">Parados há ${state.config.diasAlerta}+ dias</div><div class="value ${parados ? 'neg' : ''}">${parados}</div><div class="sub">${parados ? 'Vale baixar o preço ou anunciar mais' : 'Nenhum encalhado'}</div></div>
     </div>
-    <div class="card">
-      <div class="card-head">
-        <div class="toolbar">
-          <div class="tabs">
-            ${[['estoque', 'Em estoque'], ['vendido', 'Vendidos'], ['todos', 'Todos']].map(([k, n]) => `<button class="${ui.estoqueFiltro === k ? 'on' : ''}" data-action="filtro-estoque" data-v="${k}">${n}</button>`).join('')}
-          </div>
-          <input type="search" placeholder="Buscar modelo, IMEI, cor…" data-bind="estoqueBusca" value="${esc(ui.estoqueBusca)}">
+    <div class="card erp">
+      <div class="erp-topo">
+        <div class="tabs">
+          ${[['itens', 'Itens'], ['modelos', 'Por modelo'], ['movimentos', 'Movimentações']].map(([k, n]) => `<button class="${visao === k ? 'on' : ''}" data-action="visao-estoque" data-v="${k}">${n}</button>`).join('')}
         </div>
-        <div><button class="btn" data-action="novo-brinde">+ Comprar brindes</button> <button class="btn primary" data-action="nova-compra">+ Comprar aparelho</button></div>
+        <div class="erp-acoes">
+          <button class="btn" data-action="estoque-csv" title="Abre no Excel">⬇ Exportar planilha</button>
+          <button class="btn" data-action="novo-brinde">+ Comprar brindes</button>
+          <button class="btn primary" data-action="nova-compra">+ Comprar aparelho</button>
+        </div>
       </div>
-      <div class="table-wrap"><table>
-        <thead><tr>
-          <th>Aparelho</th><th>Condição</th><th>Compra</th><th>Parado</th>
-          <th class="num">Custo</th><th class="num">Venda</th><th class="num">Lucro</th><th class="num">Margem</th><th></th>
-        </tr></thead>
-        <tbody>
-          ${lista.length ? lista.map(a => {
-            const venda = a.status === 'vendido' ? state.vendas.find(v => v.aparelhoId === a.id) : null;
-            const precoV = venda ? venda.cobrado : a.precoVenda || 0;
-            const lucro = venda ? venda.lucro : precoV - a.custo;
-            const dias = venda ? daysBetween(a.dataCompra, venda.data) : daysBetween(a.dataCompra);
-            return `<tr>
-              <td><div class="cell-title">${esc(nomeAparelho(a))}</div><div class="cell-sub">${esc(a.cor || '')}${a.imei ? ' · IMEI ' + esc(a.imei) : ''}</div>${a.anuncios && a.anuncios.length ? `<span class="badge b-gray" title="${a.anuncios.map(esc).join(', ')}">📣 ${a.anuncios.length} plataforma${a.anuncios.length > 1 ? 's' : ''}</span>` : ''}</td>
-              <td>${a.condicao ? `<span class="badge b-gray">${esc(a.condicao)}</span>` : ''}${a.origem === 'troca' ? ' <span class="badge b-amber">troca</span>' : ''}${a.sinal && a.status !== 'vendido' ? ` <span class="badge b-blue" title="${esc(a.sinal.cliente || '')}">sinal ${brl(a.sinal.valor)}</span>` : ''}${a.bateria ? ` <span class="cell-sub">🔋${esc(a.bateria)}%</span>` : ''}</td>
-              <td>${fmtDate(a.dataCompra)}<div class="cell-sub">${esc(a.fornecedor || '')}</div></td>
-              <td>${venda ? `<span class="badge b-blue">Vendido em ${dias}d</span>` : paradoBadge(dias)}</td>
-              <td class="num">${brl(a.custo)}</td>
-              <td class="num">${brl(precoV)}${venda ? '' : '<div class="cell-sub">previsto</div>'}</td>
-              <td class="num ${lucro >= 0 ? 'pos' : 'neg'}">${brl(lucro)}</td>
-              <td class="num">${pct(precoV ? (lucro / precoV) * 100 : 0)}</td>
-              <td class="num">
-                ${a.status === 'estoque' ? `<button class="btn sm primary" data-action="vender" data-id="${a.id}">Vender</button>` : ''}
-                <button class="btn sm" data-action="editar-aparelho" data-id="${a.id}">Editar</button>
-                ${a.status === 'estoque' ? `<button class="btn sm danger" data-action="excluir-aparelho" data-id="${a.id}">Excluir</button>` : ''}
-              </td>
-            </tr>`;
-          }).join('') : `<tr><td colspan="9" class="empty">Nenhum aparelho encontrado.</td></tr>`}
-        </tbody>
-      </table></div>
+      <div class="erp-filtros">
+        <input type="search" placeholder="Buscar código, modelo, IMEI, cor, fornecedor…" data-bind="estoqueBusca" value="${esc(ui.estoqueBusca)}">
+        ${visao === 'itens' ? `<div class="tabs">${[['estoque', 'Em estoque'], ['vendido', 'Vendidos'], ['todos', 'Todos']].map(([k, n]) => `<button class="${ui.estoqueFiltro === k ? 'on' : ''}" data-action="filtro-estoque" data-v="${k}">${n}</button>`).join('')}</div>` : ''}
+        ${opcoes('estoqueCondicao', 'Toda condição', ['Novo', 'Seminovo', 'Usado', 'Vitrine', 'Recondicionado'].map(c => [c, c]))}
+        ${opcoes('estoqueMarca', 'Toda marca', marcas.map(m => [m, m]))}
+        ${opcoes('estoqueOrigem', 'Compra e troca', [['compra', 'Só compra'], ['troca', 'Só troca']])}
+        ${filtrando ? '<button class="btn sm" data-action="limpar-filtros-estoque">Limpar filtros</button>' : ''}
+      </div>
+      ${visao === 'modelos' ? tabelaPorModelo() : visao === 'movimentos' ? tabelaMovimentos() : tabelaItens()}
     </div>`;
+}
+
+function tabelaItens() {
+  const { estoqueOrdem: col, estoqueDir: dir } = ui;
+  const sit = ui.estoqueFiltro !== 'estoque';
+  const linhas = estoqueFiltrado().map(linhaEstoque);
+  const chave = COLUNAS_ESTOQUE[col] || COLUNAS_ESTOQUE.entrada;
+  linhas.sort((x, y) => { const a = chave(x), b = chave(y); return (a < b ? -1 : a > b ? 1 : 0) * (dir === 'desc' ? -1 : 1); });
+  const th = (k, nome, num) => `<th class="${num ? 'num ' : ''}ordena ${col === k ? 'on' : ''}" data-action="ordenar-estoque" data-v="${k}">${nome}<span>${col === k ? (dir === 'desc' ? '▼' : '▲') : '↕'}</span></th>`;
+  const soma = f => linhas.reduce((s, l) => s + f(l), 0);
+  const tCusto = soma(l => l.a.custo), tPreco = soma(l => l.preco), tLucro = soma(l => l.lucro);
+  return `<div class="table-wrap"><table class="erp-tabela">
+    <thead><tr>
+      ${th('codigo', 'Código')}${th('produto', 'Produto')}<th>IMEI / Série</th>${th('condicao', 'Condição')}${th('entrada', 'Entrada')}${th('dias', 'Dias', true)}
+      ${th('custo', 'Custo', true)}${th('preco', 'Preço', true)}${th('lucro', 'Lucro', true)}${th('margem', 'Margem', true)}${sit ? "<th>Situação</th>" : ""}<th></th>
+    </tr></thead>
+    <tbody>
+      ${linhas.length ? linhas.map(({ a, venda, codigo, produto, preco, lucro, dias, margem }) => `<tr>
+        <td><span class="erp-cod">${codigo}</span></td>
+        <td><div class="cell-title">${esc(produto)}</div><div class="cell-sub">${esc(a.cor || '')}${a.bateria ? `${a.cor ? ' · ' : ''}🔋${esc(a.bateria)}%` : ''}${a.anuncios && a.anuncios.length ? ` · 📣 ${a.anuncios.length}` : ''}</div></td>
+        <td class="erp-mono">${esc(a.imei || '—')}</td>
+        <td>${a.condicao ? `<span class="badge b-gray">${esc(a.condicao)}</span>` : ''}${a.origem === 'troca' ? ' <span class="badge b-amber">troca</span>' : ''}${a.sinal && !venda ? ` <span class="badge b-blue" title="${esc(a.sinal.cliente || '')}">sinal ${brl(a.sinal.valor)}</span>` : ''}</td>
+        <td>${fmtDate(a.dataCompra)}<div class="cell-sub">${esc(a.fornecedor || '')}</div></td>
+        <td class="num">${venda ? dias : paradoBadge(dias)}</td>
+        <td class="num">${brl(a.custo)}</td>
+        <td class="num">${preco ? brl(preco) : '<span class="cell-sub">sem preço</span>'}</td>
+        <td class="num ${lucro >= 0 ? 'pos' : 'neg'}">${preco ? brl(lucro) : '—'}</td>
+        <td class="num">${preco ? pct(margem) : '—'}</td>
+        ${sit ? `<td>${venda ? `<span class="badge b-blue">Vendido ${fmtDate(venda.data)}</span>` : '<span class="badge b-green">Disponível</span>'}</td>` : ""}
+        <td class="num erp-btns">
+          ${venda ? '' : `<button class="btn sm primary" data-action="vender" data-id="${a.id}">Vender</button>`}
+          <button class="btn sm" data-action="editar-aparelho" data-id="${a.id}">Editar</button>
+          ${venda ? '' : `<button class="btn sm danger" data-action="excluir-aparelho" data-id="${a.id}" title="Excluir">✕</button>`}
+        </td>
+      </tr>`).join('') : `<tr><td colspan="${sit ? 12 : 11}" class="empty">Nenhum aparelho encontrado.</td></tr>`}
+    </tbody>
+    ${linhas.length ? `<tfoot><tr>
+      <td colspan="6"><b>${linhas.length} item(ns)</b></td>
+      <td class="num"><b>${brl(tCusto)}</b></td><td class="num"><b>${brl(tPreco)}</b></td>
+      <td class="num ${tLucro >= 0 ? 'pos' : 'neg'}"><b>${brl(tLucro)}</b></td><td class="num"><b>${pct(tPreco ? (tLucro / tPreco) * 100 : 0)}</b></td><td colspan="${sit ? 2 : 1}"></td>
+    </tr></tfoot>` : ''}
+  </table></div>`;
+}
+
+// Posição de estoque: agrupa os disponíveis por marca + modelo + armazenamento.
+function tabelaPorModelo() {
+  const grupos = {};
+  estoqueFiltrado('estoque').forEach(a => {
+    const k = [a.marca, a.modelo, a.armazenamento].filter(Boolean).join(' ');
+    const g = grupos[k] || (grupos[k] = { nome: k, qtd: 0, custo: 0, preco: 0, comPreco: 0, maisAntigo: 0 });
+    g.qtd++; g.custo += a.custo;
+    if (a.precoVenda) { g.preco += a.precoVenda; g.comPreco++; }
+    g.maisAntigo = Math.max(g.maisAntigo, daysBetween(a.dataCompra));
+  });
+  const lista = Object.values(grupos).sort((a, b) => b.custo - a.custo);
+  const total = lista.reduce((s, g) => s + g.custo, 0) || 1;
+  return `<div class="table-wrap"><table class="erp-tabela">
+    <thead><tr><th>Produto</th><th class="num">Qtd</th><th class="num">Custo total</th><th>% do estoque</th><th class="num">Custo médio</th><th class="num">Preço médio</th><th class="num">Mais antigo</th></tr></thead>
+    <tbody>${lista.length ? lista.map(g => `<tr>
+      <td class="cell-title">${esc(g.nome)}</td>
+      <td class="num"><b>${g.qtd}</b></td>
+      <td class="num">${brl(g.custo)}</td>
+      <td><div class="erp-pct"><i style="width:${(g.custo / total) * 100}%"></i></div><span class="cell-sub">${pct((g.custo / total) * 100)}</span></td>
+      <td class="num">${brl(g.custo / g.qtd)}</td>
+      <td class="num">${g.comPreco ? brl(g.preco / g.comPreco) : '—'}</td>
+      <td class="num">${paradoBadge(g.maisAntigo)}</td>
+    </tr>`).join('') : '<tr><td colspan="7" class="empty">Nenhum aparelho disponível com esses filtros.</td></tr>'}</tbody>
+  </table></div>`;
+}
+
+// Kardex simples: cada aparelho gera uma entrada (compra ou troca) e, se vendido, uma saída.
+function tabelaMovimentos() {
+  const movs = [];
+  estoqueFiltrado('todos').forEach(a => {
+    movs.push({ data: a.dataCompra, tipo: a.origem === 'troca' ? 'Entrada · troca' : 'Entrada · compra', cls: 'b-green', a, quem: a.fornecedor || '', valor: a.custo });
+    const v = a.status === 'vendido' && state.vendas.find(x => x.aparelhoId === a.id);
+    if (v) movs.push({ data: v.data, tipo: 'Saída · venda', cls: 'b-red', a, quem: v.cliente || '', valor: v.cobrado });
+  });
+  movs.sort((x, y) => y.data.localeCompare(x.data));
+  return `<div class="table-wrap"><table class="erp-tabela">
+    <thead><tr><th>Data</th><th>Movimento</th><th>Código</th><th>Produto</th><th>IMEI / Série</th><th>Fornecedor / Cliente</th><th class="num">Valor</th></tr></thead>
+    <tbody>${movs.length ? movs.map(m => `<tr>
+      <td>${fmtDate(m.data)}</td>
+      <td><span class="badge ${m.cls}">${m.tipo}</span></td>
+      <td><span class="erp-cod">${codigoAparelho(m.a)}</span></td>
+      <td class="cell-title">${esc(nomeAparelho(m.a))}</td>
+      <td class="erp-mono">${esc(m.a.imei || '—')}</td>
+      <td>${esc(m.quem || '—')}</td>
+      <td class="num">${brl(m.valor)}</td>
+    </tr>`).join('') : '<tr><td colspan="7" class="empty">Nenhuma movimentação.</td></tr>'}</tbody>
+  </table></div>`;
+}
+
+// Planilha com o que está na tela (filtros da aba Itens), em ; e vírgula decimal para o Excel brasileiro.
+function exportarEstoqueCsv() {
+  const n = v => String(round2(v)).replace('.', ',');
+  const cel = v => /[;"\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+  const linhas = estoqueFiltrado().map(linhaEstoque).map(({ a, venda, codigo, produto, preco, lucro, dias, margem }) =>
+    [codigo, produto, a.cor || '', a.imei || '', a.condicao || '', a.bateria || '', a.origem === 'troca' ? 'Troca' : 'Compra', a.fornecedor || '',
+      fmtDate(a.dataCompra), dias, n(a.custo), n(preco), n(lucro), n(margem), venda ? 'Vendido ' + fmtDate(venda.data) : 'Disponível'].map(cel).join(';'));
+  const cab = 'Código;Produto;Cor;IMEI;Condição;Bateria %;Origem;Fornecedor;Entrada;Dias;Custo;Preço;Lucro;Margem %;Situação';
+  const blob = new Blob(['﻿' + [cab, ...linhas].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `estoque-${todayISO()}.csv`;
+  link.click();
+  URL.revokeObjectURL(link.href);
 }
 
 // Sem id é compra nova; o simulador de margem chega aqui com custo e preço já preenchidos.
@@ -1887,6 +2015,15 @@ document.addEventListener('click', e => {
       state.caixa = state.caixa.filter(l => l.id !== id);
       save(); rerender(); return toast('Lançamento excluído.');
     case 'filtro-estoque': ui.estoqueFiltro = el.dataset.v; return rerender();
+    case 'visao-estoque': ui.estoqueVisao = el.dataset.v; return rerender();
+    case 'ordenar-estoque':
+      ui.estoqueDir = ui.estoqueOrdem === el.dataset.v && ui.estoqueDir === 'asc' ? 'desc' : 'asc';
+      ui.estoqueOrdem = el.dataset.v;
+      return rerender();
+    case 'limpar-filtros-estoque':
+      Object.assign(ui, { estoqueBusca: '', estoqueCondicao: '', estoqueMarca: '', estoqueOrigem: '' });
+      return rerender();
+    case 'estoque-csv': return exportarEstoqueCsv();
     case 'exportar': return exportar();
     case 'sair': return sair();
     case 'exemplo': return carregarExemplo();

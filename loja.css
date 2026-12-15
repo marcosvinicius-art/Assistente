@@ -255,6 +255,29 @@ label.check input { width: auto; }
 
 .hint { font-size: 12.5px; color: var(--muted); line-height: 1.5; margin: 0; }
 
+/* Estoque estilo ERP */
+.erp { padding-bottom: 0; }
+.erp-topo { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.erp-acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+.erp-filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 14px -20px 0; padding: 12px 20px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.erp-filtros input[type="search"] { flex: 1 1 260px; min-width: 200px; width: auto; }
+.erp-filtros select { width: auto; }
+.erp .table-wrap { margin-top: 0; }
+.erp-tabela th, .erp-tabela td { padding: 8px 10px; font-size: 13px; }
+.erp-tabela tbody tr:hover td { background: #191919; }
+.erp-tabela .erp-btns { position: sticky; right: 0; background: var(--surface); box-shadow: -8px 0 12px -8px rgba(0, 0, 0, .8); }
+.erp-tabela tbody tr:hover .erp-btns { background: #191919; }
+.erp-tabela th.ordena { cursor: pointer; user-select: none; }
+.erp-tabela th.ordena span { margin-left: 4px; opacity: .35; font-size: 10px; }
+.erp-tabela th.ordena.on { color: var(--text); }
+.erp-tabela th.ordena.on span { opacity: 1; }
+.erp-tabela tfoot td { background: var(--surface-2); border-bottom: 0; }
+.erp-cod { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; background: #262626; border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; color: #d4d4d8; }
+.erp-mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; color: var(--muted); }
+.erp-btns .btn + .btn { margin-left: 4px; }
+.erp-pct { width: 90px; height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 8px; }
+.erp-pct i { display: block; height: 100%; background: var(--text); opacity: .7; }
+
 /* Caixa: quadro "Como está meu caixa" */
 .cx { margin-bottom: 18px; }
 .cx-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
