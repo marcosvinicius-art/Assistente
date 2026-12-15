@@ -723,44 +723,67 @@ function renderEstoque() {
   const est = emEstoque();
   const custo = est.reduce((s, a) => s + a.custo, 0);
   const prev = est.reduce((s, a) => s + (a.precoVenda || 0), 0);
+  const margem = prev ? ((prev - custo) / prev) * 100 : 0;
   const diasMedio = est.length ? est.reduce((s, a) => s + daysBetween(a.dataCompra), 0) / est.length : 0;
   const parados = est.filter(a => daysBetween(a.dataCompra) >= state.config.diasAlerta).length;
   const semPreco = est.filter(a => !a.precoVenda).length;
   const visao = ui.estoqueVisao;
-  const opcoes = (bind, todos, lista) => `<select data-bind="${bind}"><option value="">${todos}</option>${lista.map(([v, n]) => `<option value="${esc(v)}" ${ui[bind] === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+  const opcoes = (bind, todos, lista) => `<select class="sk-select ${ui[bind] ? 'on' : ''}" data-bind="${bind}"><option value="">${todos}</option>${lista.map(([v, n]) => `<option value="${esc(v)}" ${ui[bind] === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
   const marcas = [...new Set(state.aparelhos.map(a => a.marca || 'Sem marca'))].sort();
   const filtrando = ui.estoqueBusca || ui.estoqueCondicao || ui.estoqueMarca || ui.estoqueOrigem;
+  const stat = (ic, cor, rot, val, sub, extra = '') => `<div class="card sk-stat ${extra}">
+      <div class="sk-ic" style="--c:var(--${cor});--cs:var(--${cor}-soft)">${ic}</div>
+      <div class="sk-stat-txt"><div class="sk-rot">${rot}</div><div class="sk-val">${val}</div><div class="sk-sub">${sub}</div></div>
+    </div>`;
 
   return `
-    <div class="grid kpis">
-      <div class="card kpi"><div class="label">Itens em estoque</div><div class="value">${est.length}</div><div class="sub">Tempo médio parado: ${Math.round(diasMedio)} dias</div></div>
-      <div class="card kpi"><div class="label">Valor em estoque (custo)</div><div class="value">${brl(custo)}</div><div class="sub">Dinheiro empatado</div></div>
-      <div class="card kpi"><div class="label">Valor de venda</div><div class="value">${brl(prev)}</div><div class="sub">${semPreco ? `${semPreco} item(ns) sem preço` : 'Preço cadastrado'}</div></div>
-      <div class="card kpi"><div class="label">Lucro previsto</div><div class="value ${prev - custo >= 0 ? 'pos' : 'neg'}">${brl(prev - custo)}</div><div class="sub">Margem ${pct(prev ? ((prev - custo) / prev) * 100 : 0)}</div></div>
-      <div class="card kpi"><div class="label">Parados há ${state.config.diasAlerta}+ dias</div><div class="value ${parados ? 'neg' : ''}">${parados}</div><div class="sub">${parados ? 'Vale baixar o preço ou anunciar mais' : 'Nenhum encalhado'}</div></div>
+    <div class="sk-stats">
+      ${stat('📦', 'blue', 'Itens em estoque', est.length, `${Math.round(diasMedio)} dias parados em média`)}
+      ${stat('💰', 'amber', 'Valor em custo', brl(custo), 'Dinheiro empatado no estoque')}
+      ${stat('🏷️', 'blue', 'Valor de venda', brl(prev), semPreco ? `<span class="neg">${semPreco} item(ns) sem preço</span>` : 'Todos com preço')}
+      ${stat('📈', 'green', 'Lucro previsto', `<span class="${prev - custo >= 0 ? 'pos' : 'neg'}">${brl(prev - custo)}</span>`,
+        `<div class="sk-meter"><i style="width:${Math.max(0, Math.min(100, margem))}%"></i></div>Margem de ${pct(margem)}`)}
+      <button class="card sk-stat sk-click ${parados ? 'alerta' : ''}" data-action="ver-parados" title="Ordenar pelos mais antigos">
+        <div class="sk-ic" style="--c:var(--${parados ? 'red' : 'green'});--cs:var(--${parados ? 'red' : 'green'}-soft)">${parados ? '⏳' : '✅'}</div>
+        <div class="sk-stat-txt"><div class="sk-rot">Parados há ${state.config.diasAlerta}+ dias</div><div class="sk-val">${parados}</div><div class="sk-sub">${parados ? 'Ver os mais antigos →' : 'Nenhum encalhado'}</div></div>
+      </button>
     </div>
-    <div class="card erp">
-      <div class="erp-topo">
-        <div class="tabs">
-          ${[['itens', 'Itens'], ['modelos', 'Por modelo'], ['movimentos', 'Movimentações']].map(([k, n]) => `<button class="${visao === k ? 'on' : ''}" data-action="visao-estoque" data-v="${k}">${n}</button>`).join('')}
+    <div class="card sk-painel">
+      <div class="sk-head">
+        <div>
+          <h3>Inventário <span class="sk-conta">${state.aparelhos.length}</span></h3>
+          <p>Todos os aparelhos que passaram pela loja</p>
         </div>
-        <div class="erp-acoes">
-          <button class="btn" data-action="estoque-csv" title="Abre no Excel">⬇ Exportar planilha</button>
-          <button class="btn" data-action="novo-brinde">+ Comprar brindes</button>
+        <div class="sk-acoes">
+          <button class="btn sk-ghost" data-action="estoque-csv" title="Baixa uma planilha que abre no Excel">⬇ Exportar</button>
+          <button class="btn" data-action="novo-brinde">+ Brindes</button>
           <button class="btn primary" data-action="nova-compra">+ Comprar aparelho</button>
         </div>
       </div>
-      <div class="erp-filtros">
-        <input type="search" placeholder="Buscar código, modelo, IMEI, cor, fornecedor…" data-bind="estoqueBusca" value="${esc(ui.estoqueBusca)}">
-        ${visao === 'itens' ? `<div class="tabs">${[['estoque', 'Em estoque'], ['vendido', 'Vendidos'], ['todos', 'Todos']].map(([k, n]) => `<button class="${ui.estoqueFiltro === k ? 'on' : ''}" data-action="filtro-estoque" data-v="${k}">${n}</button>`).join('')}</div>` : ''}
-        ${opcoes('estoqueCondicao', 'Toda condição', ['Novo', 'Seminovo', 'Usado', 'Vitrine', 'Recondicionado'].map(c => [c, c]))}
-        ${opcoes('estoqueMarca', 'Toda marca', marcas.map(m => [m, m]))}
-        ${opcoes('estoqueOrigem', 'Compra e troca', [['compra', 'Só compra'], ['troca', 'Só troca']])}
-        ${filtrando ? '<button class="btn sm" data-action="limpar-filtros-estoque">Limpar filtros</button>' : ''}
+      <nav class="sk-abas">
+        ${[['itens', 'Itens'], ['modelos', 'Por modelo'], ['movimentos', 'Movimentações']].map(([k, n]) => `<button class="${visao === k ? 'on' : ''}" data-action="visao-estoque" data-v="${k}">${n}</button>`).join('')}
+      </nav>
+      <div class="sk-filtros">
+        <label class="sk-busca"><span>🔍</span><input type="search" placeholder="Buscar por código, modelo, IMEI, cor ou fornecedor" data-bind="estoqueBusca" value="${esc(ui.estoqueBusca)}"></label>
+        ${visao === 'itens' ? `<div class="tabs sk-seg">${[['estoque', 'Em estoque'], ['vendido', 'Vendidos'], ['todos', 'Todos']].map(([k, n]) => `<button class="${ui.estoqueFiltro === k ? 'on' : ''}" data-action="filtro-estoque" data-v="${k}">${n}</button>`).join('')}</div>` : ''}
+        ${opcoes('estoqueCondicao', 'Condição', ['Novo', 'Seminovo', 'Usado', 'Vitrine', 'Recondicionado'].map(c => [c, c]))}
+        ${opcoes('estoqueMarca', 'Marca', marcas.map(m => [m, m]))}
+        ${opcoes('estoqueOrigem', 'Origem', [['compra', 'Compra'], ['troca', 'Troca']])}
+        ${filtrando ? '<button class="sk-limpar" data-action="limpar-filtros-estoque">✕ Limpar</button>' : ''}
       </div>
       ${visao === 'modelos' ? tabelaPorModelo() : visao === 'movimentos' ? tabelaMovimentos() : tabelaItens()}
     </div>`;
 }
+
+// Quadradinho com a inicial da marca, sempre da mesma cor para a mesma marca.
+function avatarMarca(a) {
+  const m = (a.marca || a.modelo || '?').trim();
+  const cores = ['#60a5fa', '#4ade80', '#fbbf24', '#f87171', '#a78bfa', '#2dd4bf', '#fb923c', '#e879f9'];
+  const h = [...m.toLowerCase()].reduce((s, c) => s + c.charCodeAt(0), 0);
+  return `<span class="sk-av" style="--c:${cores[h % cores.length]}">${esc(m[0].toUpperCase())}</span>`;
+}
+
+const COR_CONDICAO = { Novo: 'green', Seminovo: 'blue', Usado: 'gray', Vitrine: 'amber', Recondicionado: 'purple' };
 
 function tabelaItens() {
   const { estoqueOrdem: col, estoqueDir: dir } = ui;
@@ -768,39 +791,46 @@ function tabelaItens() {
   const linhas = estoqueFiltrado().map(linhaEstoque);
   const chave = COLUNAS_ESTOQUE[col] || COLUNAS_ESTOQUE.entrada;
   linhas.sort((x, y) => { const a = chave(x), b = chave(y); return (a < b ? -1 : a > b ? 1 : 0) * (dir === 'desc' ? -1 : 1); });
-  const th = (k, nome, num) => `<th class="${num ? 'num ' : ''}ordena ${col === k ? 'on' : ''}" data-action="ordenar-estoque" data-v="${k}">${nome}<span>${col === k ? (dir === 'desc' ? '▼' : '▲') : '↕'}</span></th>`;
+  const th = (k, nome, num) => `<th class="${num ? 'num ' : ''}ordena ${col === k ? 'on' : ''}" data-action="ordenar-estoque" data-v="${k}">${nome}<span>${col === k ? (dir === 'desc' ? '↓' : '↑') : '↕'}</span></th>`;
   const soma = f => linhas.reduce((s, l) => s + f(l), 0);
   const tCusto = soma(l => l.a.custo), tPreco = soma(l => l.preco), tLucro = soma(l => l.lucro);
-  return `<div class="table-wrap"><table class="erp-tabela">
+  const alerta = state.config.diasAlerta;
+  if (!linhas.length) return `<div class="sk-vazio"><div>📭</div><b>Nenhum aparelho encontrado</b><p>${ui.estoqueBusca || ui.estoqueCondicao || ui.estoqueMarca || ui.estoqueOrigem ? 'Tente tirar algum filtro.' : 'Cadastre sua primeira compra para começar.'}</p></div>`;
+  return `<div class="table-wrap"><table class="erp-tabela sk-tabela">
     <thead><tr>
-      ${th('codigo', 'Código')}${th('produto', 'Produto')}<th>IMEI / Série</th>${th('condicao', 'Condição')}${th('entrada', 'Entrada')}${th('dias', 'Dias', true)}
-      ${th('custo', 'Custo', true)}${th('preco', 'Preço', true)}${th('lucro', 'Lucro', true)}${th('margem', 'Margem', true)}${sit ? "<th>Situação</th>" : ""}<th></th>
+      ${th('produto', 'Produto')}<th>IMEI / Série</th>${th('condicao', 'Condição')}${th('entrada', 'Entrada')}${th('dias', 'Parado', true)}
+      ${th('custo', 'Custo', true)}${th('preco', 'Preço', true)}${th('lucro', 'Lucro', true)}${th('margem', 'Margem', true)}${sit ? '<th>Situação</th>' : ''}<th class="erp-btns"></th>
     </tr></thead>
     <tbody>
-      ${linhas.length ? linhas.map(({ a, venda, codigo, produto, preco, lucro, dias, margem }) => `<tr>
-        <td><span class="erp-cod">${codigo}</span></td>
-        <td><div class="cell-title">${esc(produto)}</div><div class="cell-sub">${esc(a.cor || '')}${a.bateria ? `${a.cor ? ' · ' : ''}🔋${esc(a.bateria)}%` : ''}${a.anuncios && a.anuncios.length ? ` · 📣 ${a.anuncios.length}` : ''}</div></td>
+      ${linhas.map(({ a, venda, codigo, produto, preco, lucro, dias, margem }) => {
+        const nivel = venda ? 'cinza' : dias >= alerta * 2 ? 'vermelho' : dias >= alerta ? 'amarelo' : 'verde';
+        return `<tr>
+        <td><div class="sk-prod">${avatarMarca(a)}<div>
+          <div class="cell-title">${esc(produto)}</div>
+          <div class="cell-sub"><span class="erp-cod">${codigo}</span>${a.cor ? ` · ${esc(a.cor)}` : ''}${a.bateria ? ` · 🔋 ${esc(a.bateria)}%` : ''}${a.anuncios && a.anuncios.length ? ` · 📣 ${a.anuncios.length}` : ''}</div>
+        </div></div></td>
         <td class="erp-mono">${esc(a.imei || '—')}</td>
-        <td>${a.condicao ? `<span class="badge b-gray">${esc(a.condicao)}</span>` : ''}${a.origem === 'troca' ? ' <span class="badge b-amber">troca</span>' : ''}${a.sinal && !venda ? ` <span class="badge b-blue" title="${esc(a.sinal.cliente || '')}">sinal ${brl(a.sinal.valor)}</span>` : ''}</td>
+        <td>${a.condicao ? `<span class="sk-pill sk-${COR_CONDICAO[a.condicao] || 'gray'}">${esc(a.condicao)}</span>` : ''}${a.origem === 'troca' ? ' <span class="sk-pill sk-amber">Troca</span>' : ''}${a.sinal && !venda ? ` <span class="sk-pill sk-blue" title="${esc(a.sinal.cliente || '')}">Sinal ${brl(a.sinal.valor)}</span>` : ''}</td>
         <td>${fmtDate(a.dataCompra)}<div class="cell-sub">${esc(a.fornecedor || '')}</div></td>
-        <td class="num">${venda ? dias : paradoBadge(dias)}</td>
+        <td class="num"><span class="sk-dias sk-${nivel}">${dias} ${dias === 1 ? 'dia' : 'dias'}</span></td>
         <td class="num">${brl(a.custo)}</td>
-        <td class="num">${preco ? brl(preco) : '<span class="cell-sub">sem preço</span>'}</td>
+        <td class="num">${preco ? `<b>${brl(preco)}</b>` : '<span class="sk-pill sk-red">sem preço</span>'}</td>
         <td class="num ${lucro >= 0 ? 'pos' : 'neg'}">${preco ? brl(lucro) : '—'}</td>
-        <td class="num">${preco ? pct(margem) : '—'}</td>
-        ${sit ? `<td>${venda ? `<span class="badge b-blue">Vendido ${fmtDate(venda.data)}</span>` : '<span class="badge b-green">Disponível</span>'}</td>` : ""}
+        <td class="num">${preco ? `<div class="sk-marg"><div class="sk-meter"><i class="${margem < 0 ? 'neg' : ''}" style="width:${Math.max(0, Math.min(100, margem * 2))}%"></i></div>${pct(margem)}</div>` : '—'}</td>
+        ${sit ? `<td>${venda ? `<span class="sk-pill sk-gray">Vendido ${fmtDate(venda.data)}</span>` : '<span class="sk-pill sk-green">Disponível</span>'}</td>` : ''}
         <td class="num erp-btns">
           ${venda ? '' : `<button class="btn sm primary" data-action="vender" data-id="${a.id}">Vender</button>`}
-          <button class="btn sm" data-action="editar-aparelho" data-id="${a.id}">Editar</button>
-          ${venda ? '' : `<button class="btn sm danger" data-action="excluir-aparelho" data-id="${a.id}" title="Excluir">✕</button>`}
+          <button class="sk-icone" data-action="editar-aparelho" data-id="${a.id}" title="Editar">✎</button>
+          ${venda ? '' : `<button class="sk-icone perigo" data-action="excluir-aparelho" data-id="${a.id}" title="Excluir">🗑</button>`}
         </td>
-      </tr>`).join('') : `<tr><td colspan="${sit ? 12 : 11}" class="empty">Nenhum aparelho encontrado.</td></tr>`}
+      </tr>`;
+      }).join('')}
     </tbody>
-    ${linhas.length ? `<tfoot><tr>
-      <td colspan="6"><b>${linhas.length} item(ns)</b></td>
+    <tfoot><tr>
+      <td colspan="5"><b>${linhas.length} item(ns)</b> <span class="cell-sub">na seleção</span></td>
       <td class="num"><b>${brl(tCusto)}</b></td><td class="num"><b>${brl(tPreco)}</b></td>
       <td class="num ${tLucro >= 0 ? 'pos' : 'neg'}"><b>${brl(tLucro)}</b></td><td class="num"><b>${pct(tPreco ? (tLucro / tPreco) * 100 : 0)}</b></td><td colspan="${sit ? 2 : 1}"></td>
-    </tr></tfoot>` : ''}
+    </tr></tfoot>
   </table></div>`;
 }
 
@@ -2024,6 +2054,9 @@ document.addEventListener('click', e => {
       Object.assign(ui, { estoqueBusca: '', estoqueCondicao: '', estoqueMarca: '', estoqueOrigem: '' });
       return rerender();
     case 'estoque-csv': return exportarEstoqueCsv();
+    case 'ver-parados':
+      Object.assign(ui, { estoqueVisao: 'itens', estoqueFiltro: 'estoque', estoqueOrdem: 'dias', estoqueDir: 'desc' });
+      return rerender();
     case 'exportar': return exportar();
     case 'sair': return sair();
     case 'exemplo': return carregarExemplo();
