@@ -1313,30 +1313,53 @@ function situacaoCaixa() {
 
 function cardSituacaoCaixa() {
   const s = situacaoCaixa();
-  const linha = (rot, val, cls = '') => `<div><span>${rot}</span><b class="${cls}" style="white-space:nowrap">${val}</b></div>`;
-  return `<div class="card" style="margin-bottom:18px">
+  // Barra do saldo: quanto é livre, quanto é boleto a receber e quanto é sinal de cliente.
+  const partes = [
+    { nome: 'Dinheiro livre', valor: Math.max(0, s.livre), cor: 'var(--green)' },
+    { nome: 'Boletos a receber', valor: s.boletos, cor: 'var(--amber)' },
+    { nome: 'Sinais de clientes', valor: s.sinais, cor: 'var(--blue)' }
+  ].filter(p => p.valor > 0);
+  const totalBarra = partes.reduce((t, p) => t + p.valor, 0) || 1;
+  const pctSacado = s.lucroVendas - s.despesas > 0 ? Math.min(100, (s.sacado / (s.lucroVendas - s.despesas)) * 100) : 0;
+  const passo = (rot, val, cls = '', op = '') => `<div class="cx-passo">${op ? `<span class="cx-op">${op}</span>` : ''}<div><div class="cx-rot">${rot}</div><div class="cx-val ${cls}">${val}</div></div></div>`;
+  return `<section class="card cx">
     <div class="card-head">
-      <div><h3>Como está meu caixa</h3><p>Hoje, somando todos os meses</p></div>
-      <button class="btn primary" data-action="sacar-lucro">💸 Sacar lucro</button>
+      <div><h3>Como está meu caixa</h3><p>Visão de hoje, somando todos os meses</p></div>
     </div>
-    <div class="grid cols-2">
-      <div class="summary">
-        ${linha('Saldo em caixa', brl(s.saldo))}
-        ${s.boletos ? linha('Boletos ainda não pagos (contados no saldo)', '-' + brl(s.boletos), 'neg') : ''}
-        ${s.sinais ? linha('Sinais de clientes (aparelho não entregue)', '-' + brl(s.sinais), 'neg') : ''}
-        <div class="total"><span>Dinheiro livre</span><span class="${s.livre >= 0 ? 'pos' : 'neg'}">${brl(s.livre)}</span></div>
-        ${linha('Investido em aparelhos no estoque', brl(s.estoque))}
+    <div class="cx-tiles">
+      <div class="cx-tile">
+        <div class="cx-rot">💵 Dinheiro livre</div>
+        <div class="cx-grande ${s.livre >= 0 ? '' : 'neg'}">${brl(s.livre)}</div>
+        <div class="cx-sub">de ${brl(s.saldo)} no saldo do caixa</div>
       </div>
-      <div class="summary">
-        ${linha('Lucro de todas as vendas', brl(s.lucroVendas), s.lucroVendas >= 0 ? 'pos' : 'neg')}
-        ${s.despesas ? linha('Despesas e insumos', '-' + brl(s.despesas), 'neg') : ''}
-        ${s.sacado ? linha('Lucro já sacado', '-' + brl(s.sacado), 'neg') : ''}
-        ${linha('Lucro ainda não sacado', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg')}
-        <div class="total"><span>Pode sacar agora</span><span class="pos">${brl(s.disponivel)}</span></div>
+      <div class="cx-tile">
+        <div class="cx-rot">📦 Investido em estoque</div>
+        <div class="cx-grande">${brl(s.estoque)}</div>
+        <div class="cx-sub">${emEstoque().length} aparelho(s) a preço de custo</div>
+      </div>
+      <div class="cx-tile cx-destaque">
+        <div class="cx-rot">💸 Pode sacar agora</div>
+        <div class="cx-grande">${brl(s.disponivel)}</div>
+        <button class="btn primary cx-btn" data-action="sacar-lucro" ${s.disponivel > 0 ? '' : 'disabled'}>Sacar lucro</button>
       </div>
     </div>
-    ${s.lucroASacar > s.disponivel ? `<p class="hint" style="margin-top:10px">Parte do lucro (${brl(round2(s.lucroASacar - s.disponivel))}) não está em dinheiro livre agora — está em aparelhos no estoque ou em boletos a receber.</p>` : ''}
-  </div>`;
+    <div class="cx-bloco">
+      <div class="cx-bloco-head"><b>Do que é feito o saldo</b><span>${brl(s.saldo)}</span></div>
+      <div class="cx-barra">${partes.map(p => `<i style="width:${(p.valor / totalBarra) * 100}%;background:${p.cor}" title="${p.nome}: ${brl(p.valor)}"></i>`).join('')}</div>
+      <div class="cx-legenda">${partes.map(p => `<span><i style="background:${p.cor}"></i>${p.nome} <b>${brl(p.valor)}</b></span>`).join('') || '<span>Caixa vazio</span>'}</div>
+    </div>
+    <div class="cx-bloco">
+      <div class="cx-bloco-head"><b>Caminho do lucro</b><span>${pctSacado ? `você já sacou ${pct(pctSacado)} do lucro` : 'nenhum saque ainda'}</span></div>
+      <div class="cx-fluxo">
+        ${passo('Lucro das vendas', brl(s.lucroVendas), s.lucroVendas >= 0 ? 'pos' : 'neg')}
+        ${passo('Despesas e insumos', brl(s.despesas), 'neg', '−')}
+        ${passo('Já sacado', brl(s.sacado), '', '−')}
+        ${passo('Lucro a sacar', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg', '=')}
+      </div>
+      <div class="cx-progresso"><i style="width:${pctSacado}%"></i></div>
+    </div>
+    ${s.lucroASacar > s.disponivel ? `<p class="hint cx-aviso">ℹ️ ${brl(round2(s.lucroASacar - s.disponivel))} do seu lucro ainda não virou dinheiro livre: está em aparelhos no estoque ou em boletos a receber.</p>` : ''}
+  </section>`;
 }
 
 function formSaque() {
