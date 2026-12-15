@@ -1256,6 +1256,7 @@ function renderCaixa() {
       <div class="card kpi"><div class="label">Saídas no mês</div><div class="value neg">-${brl(sai)}</div></div>
       <div class="card kpi accent"><div class="label">${atual ? 'Saldo em caixa hoje' : 'Terminou o mês com'}</div><div class="value">${brl(atual ? saldo : fim)}</div><div class="sub">${atual ? 'Disponível para comprar aparelhos' : 'Saldo no último dia do mês'}</div></div>
     </div>
+    ${cardSituacaoCaixa()}
     <div class="grid cols-3-1">
       <div class="card">
         <div class="card-head">
@@ -1288,6 +1289,82 @@ function renderCaixa() {
         <p class="hint" style="margin-top:14px">Compras de aparelhos e vendas entram no caixa automaticamente. Use “Lançamento” para aportes, despesas (aluguel, frete…), insumos (sacola, adesivo, embalagem…) e retiradas.</p>
       </div>
     </div>`;
+}
+
+// Quanto do caixa é de fato lucro livre para sacar. O saldo do caixa já conta
+// as parcelas de boleto (a venda entra inteira no dia) e os sinais de clientes
+// cujo aparelho ainda não foi vendido — nenhum dos dois é dinheiro livre.
+// Lucro a sacar = lucro de todas as vendas − despesas/insumos − o que já foi sacado.
+const CAT_SAQUE = 'Retirada (pró-labore)';
+function situacaoCaixa() {
+  const soma = (lista, f) => lista.reduce((s, x) => s + f(x), 0);
+  const saldo = saldoCaixa();
+  const boletos = soma(state.vendas, v => soma(v.boletos || [], b => b.pago ? 0 : b.valor));
+  const sinais = soma(emEstoque(), a => a.sinal ? a.sinal.valor : 0);
+  const estoque = soma(emEstoque(), a => a.custo);
+  const lucroVendas = soma(state.vendas, v => v.lucro);
+  const despesas = soma(state.caixa, l => l.tipo === 'saida' && (l.categoria === 'Despesa' || l.categoria === 'Insumos') ? l.valor : 0);
+  const sacado = soma(state.caixa, l => l.tipo === 'saida' && l.categoria === CAT_SAQUE ? l.valor : 0);
+  const lucroASacar = round2(lucroVendas - despesas - sacado);
+  const livre = round2(saldo - boletos - sinais);
+  const disponivel = round2(Math.max(0, Math.min(lucroASacar, livre)));
+  return { saldo, boletos, sinais, estoque, lucroVendas, despesas, sacado, lucroASacar, livre, disponivel };
+}
+
+function cardSituacaoCaixa() {
+  const s = situacaoCaixa();
+  const linha = (rot, val, cls = '') => `<div><span>${rot}</span><b class="${cls}" style="white-space:nowrap">${val}</b></div>`;
+  return `<div class="card" style="margin-bottom:18px">
+    <div class="card-head">
+      <div><h3>Como está meu caixa</h3><p>Hoje, somando todos os meses</p></div>
+      <button class="btn primary" data-action="sacar-lucro">💸 Sacar lucro</button>
+    </div>
+    <div class="grid cols-2">
+      <div class="summary">
+        ${linha('Saldo em caixa', brl(s.saldo))}
+        ${s.boletos ? linha('Boletos ainda não pagos (contados no saldo)', '-' + brl(s.boletos), 'neg') : ''}
+        ${s.sinais ? linha('Sinais de clientes (aparelho não entregue)', '-' + brl(s.sinais), 'neg') : ''}
+        <div class="total"><span>Dinheiro livre</span><span class="${s.livre >= 0 ? 'pos' : 'neg'}">${brl(s.livre)}</span></div>
+        ${linha('Investido em aparelhos no estoque', brl(s.estoque))}
+      </div>
+      <div class="summary">
+        ${linha('Lucro de todas as vendas', brl(s.lucroVendas), s.lucroVendas >= 0 ? 'pos' : 'neg')}
+        ${s.despesas ? linha('Despesas e insumos', '-' + brl(s.despesas), 'neg') : ''}
+        ${s.sacado ? linha('Lucro já sacado', '-' + brl(s.sacado), 'neg') : ''}
+        ${linha('Lucro ainda não sacado', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg')}
+        <div class="total"><span>Pode sacar agora</span><span class="pos">${brl(s.disponivel)}</span></div>
+      </div>
+    </div>
+    ${s.lucroASacar > s.disponivel ? `<p class="hint" style="margin-top:10px">Parte do lucro (${brl(round2(s.lucroASacar - s.disponivel))}) não está em dinheiro livre agora — está em aparelhos no estoque ou em boletos a receber.</p>` : ''}
+  </div>`;
+}
+
+function formSaque() {
+  const s = situacaoCaixa();
+  return `<form data-form="saque">
+    <div class="summary" style="margin-bottom:14px">
+      <div><span>Lucro ainda não sacado</span><b>${brl(s.lucroASacar)}</b></div>
+      <div><span>Dinheiro livre no caixa</span><b>${brl(s.livre)}</b></div>
+      <div class="total"><span>Pode sacar agora</span><span class="pos">${brl(s.disponivel)}</span></div>
+    </div>
+    <div class="form-grid">
+      <label class="field">Valor do saque<input name="valor" ${ATTR_DINHEIRO} value="${campoDinheiro(s.disponivel || '')}" required></label>
+      <label class="field">Data<input name="data" type="date" value="${todayISO()}" required></label>
+      <label class="field full">Descrição<input name="descricao" value="Saque de lucro"></label>
+      <p class="hint full">Sai do caixa como "${CAT_SAQUE}" e é descontado do lucro ainda não sacado.</p>
+    </div>
+    <div class="form-actions"><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Sacar</button></div>
+  </form>`;
+}
+
+function salvarSaque(form) {
+  const f = Object.fromEntries(new FormData(form));
+  const valor = dinheiro(f.valor);
+  if (!(valor > 0)) return toast('Digite um valor maior que zero.');
+  const { disponivel } = situacaoCaixa();
+  if (valor > disponivel + 0.01 && !confirm(`O valor passa do que dá pra sacar agora (${brl(disponivel)}). Assim você tira dinheiro que não é lucro livre. Sacar mesmo assim?`)) return;
+  state.caixa.push({ id: uid(), data: f.data, tipo: 'saida', categoria: CAT_SAQUE, descricao: f.descricao.trim() || 'Saque de lucro', valor });
+  save(); closeModal(); rerender(); toast(`Saque de ${brl(valor)} registrado.`);
 }
 
 function formLancamento() {
@@ -1780,6 +1857,7 @@ document.addEventListener('click', e => {
     case 'whatsapp': return mandarWhatsapp(id);
     case 'novo-lancamento': return openModal('Lançamento no caixa', formLancamento());
     case 'novo-brinde': return openModal('Comprar brindes', formBrinde());
+    case 'sacar-lucro': return openModal('Sacar lucro', formSaque());
     case 'novo-insumo': return openModal('Gasto com insumos', formInsumo());
     case 'excluir-lancamento':
       if (!confirm('Excluir este lançamento?')) return;
@@ -1833,7 +1911,7 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', e => {
   const form = e.target;
   e.preventDefault();
-  ({ aparelho: salvarAparelho, venda: salvarVenda, lancamento: salvarLancamento, config: salvarConfig, brinde: salvarBrinde, insumo: salvarInsumo })[form.dataset.form]?.(form);
+  ({ aparelho: salvarAparelho, venda: salvarVenda, lancamento: salvarLancamento, config: salvarConfig, brinde: salvarBrinde, insumo: salvarInsumo, saque: salvarSaque })[form.dataset.form]?.(form);
 });
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
