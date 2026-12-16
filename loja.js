@@ -587,64 +587,158 @@ function renderDashboard() {
 }
 
 /* ---------- Plataformas (onde o produto foi anunciado) ---------- */
-const CORES_PLATAFORMA = ['var(--primary)', 'var(--green)', 'var(--blue)', '#f59e0b', '#ec4899', '#a1a1aa', '#8b5cf6'];
+// Identidade de cada canal: ícone e cor fixos, para o lojista bater o olho e reconhecer.
+const CANAIS = {
+  'OLX': { ic: '🛒', cor: '#a78bfa' }, 'Mercado Livre': { ic: '🤝', cor: '#fbbf24' }, 'Instagram': { ic: '📸', cor: '#f472b6' },
+  'Facebook': { ic: '👥', cor: '#60a5fa' }, 'WhatsApp': { ic: '💬', cor: '#4ade80' }, 'Indicação': { ic: '🗣️', cor: '#2dd4bf' },
+  'Loja física': { ic: '🏪', cor: '#fb923c' }
+};
+const CORES_EXTRA = ['#e879f9', '#38bdf8', '#a3e635', '#f87171', '#d4d4d8'];
+function canal(p) {
+  if (CANAIS[p]) return CANAIS[p];
+  const h = [...String(p)].reduce((s, c) => s + c.charCodeAt(0), 0);
+  return { ic: '📣', cor: CORES_EXTRA[h % CORES_EXTRA.length] };
+}
+function selo(p, tam = 32) {
+  const c = canal(p);
+  return `<span class="pf-selo" style="--c:${c.cor};width:${tam}px;height:${tam}px">${c.ic}</span>`;
+}
+
+// Números de cada canal num mês: vendas, faturamento, lucro, ticket e dias até vender.
+function canaisDoMes(ym) {
+  const grupos = {};
+  state.vendas.filter(v => monthOf(v.data) === ym).forEach(v => {
+    const p = v.plataforma || '';
+    const g = grupos[p] || (grupos[p] = { nome: p, vendas: 0, fat: 0, lucro: 0, dias: [] });
+    g.vendas++; g.fat += v.cobrado; g.lucro += v.lucro;
+    if (v.dataCompra) g.dias.push(daysBetween(v.dataCompra, v.data));
+  });
+  return grupos;
+}
 
 function renderPlataformas() {
-  const r = resumoMes(ui.mes);
-  const semPlataforma = r.vendas.filter(v => !v.plataforma).length;
-  const anunciados = emEstoque().filter(a => a.anuncios && a.anuncios.length);
+  const atual = canaisDoMes(ui.mes), antes = canaisDoMes(shiftMonth(ui.mes, -1));
+  const lista = Object.values(atual).sort((a, b) => b.fat - a.fat);
+  const com = lista.filter(g => g.nome);
+  const soma = (l, k) => l.reduce((s, g) => s + g[k], 0);
+  const fat = soma(lista, 'fat'), lucro = soma(lista, 'lucro'), qtd = soma(lista, 'vendas');
+  const fatAntes = soma(Object.values(antes), 'fat');
+  const delta = fatAntes ? ((fat - fatAntes) / fatAntes) * 100 : null;
+  const melhor = com[0];
+  const melhorMargem = [...com].filter(g => g.fat).sort((a, b) => b.lucro / b.fat - a.lucro / a.fat)[0];
+  const maisRapido = [...com].filter(g => g.dias.length).sort((a, b) => media(a.dias) - media(b.dias))[0];
+  const disp = disponiveis();
+  const semAnuncio = disp.filter(a => !(a.anuncios && a.anuncios.length));
+  const cobertura = disp.length ? ((disp.length - semAnuncio.length) / disp.length) * 100 : 0;
+  const semPlataforma = atual[''] ? atual[''].vendas : 0;
+  const stat = (ic, cor, rot, val, sub) => `<div class="card sk-stat">
+      <div class="sk-ic" style="--c:var(--${cor});--cs:var(--${cor}-soft)">${ic}</div>
+      <div class="sk-stat-txt"><div class="sk-rot">${rot}</div><div class="sk-val">${val}</div><div class="sk-sub">${sub}</div></div>
+    </div>`;
+  const insights = [
+    melhor && `<b>${esc(melhor.nome)}</b> é o canal que mais vende este mês: ${pct(fat ? (melhor.fat / fat) * 100 : 0)} do faturamento.`,
+    melhorMargem && com.length > 1 && `<b>${esc(melhorMargem.nome)}</b> tem a melhor margem: ${pct((melhorMargem.lucro / melhorMargem.fat) * 100)}.`,
+    maisRapido && com.length > 1 && `No <b>${esc(maisRapido.nome)}</b> o aparelho vende mais rápido: ${Math.round(media(maisRapido.dias))} dias em média.`,
+    semAnuncio.length && `<b>${semAnuncio.length} aparelho(s)</b> disponível(is) sem nenhum anúncio — dinheiro parado que ninguém está vendo.`,
+    semPlataforma && `${semPlataforma} venda(s) do mês sem canal registrado. Preencha "Onde anunciou" na venda para o relatório ficar completo.`
+  ].filter(Boolean);
+
   return `
-    <div class="card">
-      <div class="card-head"><div><h3>Aparelhos anunciados agora</h3><p>Estoque disponível, por plataforma</p></div><a class="btn sm" href="#estoque">Ver estoque</a></div>
-      ${aparelhosBreakdown(anunciados)}
+    <div class="pf-topo">
+      <div><h2>Canais de venda</h2><p>Onde seus aparelhos estão anunciados e de onde vêm as vendas</p></div>
+      <div class="toolbar">${monthPicker()}</div>
+    </div>
+    <div class="sk-stats">
+      ${stat('💵', 'green', 'Faturamento do mês', brl(fat), delta === null ? 'Sem vendas no mês anterior' : `<span class="${delta >= 0 ? 'pos' : 'neg'}">${delta >= 0 ? '▲' : '▼'} ${pct(Math.abs(delta))}</span> vs. mês anterior`)}
+      ${stat('🧾', 'blue', 'Vendas', qtd, `Ticket médio ${brl(qtd ? fat / qtd : 0)}`)}
+      ${stat('📈', 'green', 'Lucro', `<span class="${lucro >= 0 ? 'pos' : 'neg'}">${brl(lucro)}</span>`, `Margem de ${pct(fat ? (lucro / fat) * 100 : 0)}`)}
+      ${stat('🏆', 'amber', 'Melhor canal', melhor ? `<span class="pf-melhor">${canal(melhor.nome).ic} ${esc(melhor.nome)}</span>` : '—', melhor ? `${brl(melhor.fat)} em ${melhor.vendas} venda(s)` : 'Nenhuma venda com canal')}
+      ${stat('📣', semAnuncio.length ? 'red' : 'green', 'Cobertura de anúncios', pct(cobertura), `<div class="sk-meter"><i style="width:${cobertura}%"></i></div>${disp.length - semAnuncio.length} de ${disp.length} anunciado(s)`)}
     </div>
 
-    <div class="toolbar">${monthPicker()}<span class="muted">Vendas por plataforma de anúncio no mês selecionado</span></div>
-    <div class="grid kpis">
-      <div class="card kpi"><div class="label">Faturamento</div><div class="value">${brl(r.fat)}</div><div class="sub">${r.vendas.length} venda(s)</div></div>
-      <div class="card kpi"><div class="label">Lucro</div><div class="value ${r.lucro >= 0 ? 'pos' : 'neg'}">${brl(r.lucro)}</div><div class="sub">Margem ${pct(r.fat ? (r.lucro / r.fat) * 100 : 0)}</div></div>
+    ${insights.length ? `<div class="card pf-insights"><div class="pf-insights-tit">✨ O que os números dizem</div><ul>${insights.map(t => `<li>${t}</li>`).join('')}</ul></div>` : ''}
+
+    <div class="grid cols-3-1 pf-grade">
+      <div class="card">
+        <div class="card-head"><div><h3>Ranking de canais</h3><p>${monthLabel(ui.mes)} · comparado com o mês anterior</p></div></div>
+        ${lista.length ? `<div class="table-wrap"><table class="erp-tabela pf-tabela">
+          <thead><tr><th>Canal</th><th class="num">Vendas</th><th class="num">Faturamento</th><th>Participação</th><th class="num">Lucro</th><th class="num">Margem</th><th class="num">Ticket</th><th class="num">Vende em</th><th class="num">vs. mês ant.</th></tr></thead>
+          <tbody>${lista.map(g => {
+            const ant = antes[g.nome];
+            const var_ = ant && ant.fat ? ((g.fat - ant.fat) / ant.fat) * 100 : null;
+            const share = fat ? (g.fat / fat) * 100 : 0;
+            return `<tr class="${g.nome ? '' : 'pf-sem'}">
+              <td><div class="pf-canal">${g.nome ? selo(g.nome, 28) : '<span class="pf-selo" style="--c:#71717a;width:28px;height:28px">?</span>'}<b>${g.nome ? esc(g.nome) : 'Sem canal informado'}</b></div></td>
+              <td class="num">${g.vendas}</td>
+              <td class="num"><b>${brl(g.fat)}</b></td>
+              <td><div class="pf-share"><div class="sk-meter"><i style="width:${share}%;background:${g.nome ? canal(g.nome).cor : '#71717a'}"></i></div>${pct(share)}</div></td>
+              <td class="num ${g.lucro >= 0 ? 'pos' : 'neg'}">${brl(g.lucro)}</td>
+              <td class="num">${pct(g.fat ? (g.lucro / g.fat) * 100 : 0)}</td>
+              <td class="num">${brl(g.fat / g.vendas)}</td>
+              <td class="num">${g.dias.length ? Math.round(media(g.dias)) + ' dias' : '—'}</td>
+              <td class="num">${var_ === null ? '<span class="sk-pill sk-blue">novo</span>' : `<span class="pf-var ${var_ >= 0 ? 'pos' : 'neg'}">${var_ >= 0 ? '▲' : '▼'} ${pct(Math.abs(var_))}</span>`}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>` : `<div class="sk-vazio"><div>📭</div><b>Nenhuma venda em ${monthLabel(ui.mes)}</b><p>Quando registrar vendas com "Onde anunciou", o ranking aparece aqui.</p></div>`}
+      </div>
+      <div class="card">
+        <div class="card-head"><div><h3>Últimos 6 meses</h3><p>Faturamento por canal</p></div></div>
+        ${tendenciaCanais()}
+      </div>
     </div>
+
     <div class="card">
-      <div class="card-head"><div><h3>Vendas por plataforma</h3><p>${monthLabel(ui.mes)}</p></div></div>
-      ${plataformasBreakdown(r.vendas)}
-      ${semPlataforma ? `<p class="hint">${semPlataforma} venda(s) deste mês sem plataforma registrada — informe "Onde anunciou" ao registrar a venda.</p>` : ''}
+      <div class="card-head"><div><h3>Vitrine agora</h3><p>Aparelhos disponíveis anunciados em cada canal (um aparelho pode estar em vários)</p></div><a class="btn sm" href="#estoque">Ver estoque</a></div>
+      ${vitrineCanais(disp, semAnuncio)}
     </div>`;
 }
 
-// Um aparelho costuma estar em várias plataformas ao mesmo tempo, então as
-// contagens se sobrepõem — uma barra de proporção (% de um total) ficaria
-// cheia e igual em todas as linhas. Por isso aqui é um cartão por plataforma,
-// não uma lista de barras.
-function aparelhosBreakdown(anunciados) {
-  if (!anunciados.length) return `<p class="hint">Nenhum aparelho em estoque com plataforma marcada — edite um aparelho e marque "Onde pode anunciar".</p>`;
+function media(l) { return l.reduce((s, x) => s + x, 0) / l.length; }
+
+// Barras empilhadas: cada mês dividido pelos canais (os 4 maiores do período + "Outros").
+function tendenciaCanais() {
+  const meses = Array.from({ length: 6 }, (_, i) => shiftMonth(ui.mes, i - 5));
+  const porMes = meses.map(m => canaisDoMes(m));
+  const totais = {};
+  porMes.forEach(g => Object.values(g).forEach(c => { totais[c.nome] = (totais[c.nome] || 0) + c.fat; }));
+  const top = Object.keys(totais).filter(Boolean).sort((a, b) => totais[b] - totais[a]).slice(0, 4);
+  if (totais['']) top.push('');
+  const max = Math.max(1, ...porMes.map(g => Object.values(g).reduce((s, c) => s + c.fat, 0)));
+  if (!Object.keys(totais).length) return '<p class="hint">Sem vendas nos últimos 6 meses.</p>';
+  const cor = n => n === 'Outros' ? '#52525b' : n === '' ? '#3f3f46' : canal(n).cor;
+  const nomeSerie = n => n === '' ? 'Sem canal' : n;
+  return `<div class="pf-barras">${meses.map((m, i) => {
+      const g = porMes[i];
+      const partes = top.map(n => [n, g[n] ? g[n].fat : 0]);
+      const outros = Object.values(g).filter(c => !top.includes(c.nome)).reduce((s, c) => s + c.fat, 0);
+      if (outros) partes.push(['Outros', outros]);
+      const tot = partes.reduce((s, [, v]) => s + v, 0);
+      return `<div class="pf-col" title="${monthLabel(m)}: ${brl(tot)}">
+        <div class="pf-pilha" style="height:${(tot / max) * 100}%">${partes.filter(([, v]) => v).map(([n, v]) => `<i style="flex:${v};background:${cor(n)}" title="${esc(nomeSerie(n))}: ${brl(v)}"></i>`).join('')}</div>
+        <span>${monthLabel(m).split(' ')[0]}</span>
+      </div>`;
+    }).join('')}</div>
+    <div class="cx-legenda">${[...top, ...(Object.keys(totais).some(n => !top.includes(n)) ? ['Outros'] : [])].map(n => `<span><i style="background:${cor(n)}"></i>${esc(nomeSerie(n))}</span>`).join('')}</div>`;
+}
+
+function vitrineCanais(disp, semAnuncio) {
   const grupos = {};
-  anunciados.forEach(a => a.anuncios.forEach(p => (grupos[p] = grupos[p] || []).push(a)));
-  const ordenadas = Object.keys(grupos).sort((x, y) => grupos[y].length - grupos[x].length);
-  return `<div class="grid kpis">${ordenadas.map((p, i) => {
-    const itens = grupos[p];
+  disp.forEach(a => (a.anuncios || []).forEach(p => (grupos[p] = grupos[p] || []).push(a)));
+  const ordem = [...new Set([...PLATAFORMAS, ...Object.keys(grupos)])].sort((x, y) => (grupos[y] || []).length - (grupos[x] || []).length);
+  const cartao = (p, itens) => {
     const valor = itens.reduce((s, a) => s + (a.precoVenda || 0), 0);
-    return `<div class="card kpi">
-      <div class="label" style="color:${CORES_PLATAFORMA[i % CORES_PLATAFORMA.length]}">📣 ${esc(p)}</div>
-      <div class="value">${itens.length} <span class="muted" style="font-size:13px;font-weight:500">aparelho${itens.length > 1 ? 's' : ''}</span></div>
-      <div class="sub">${brl(valor)} em estoque</div>
+    return `<div class="pf-vitrine ${itens.length ? '' : 'vazio'}" style="--c:${canal(p).cor}">
+      <div class="pf-vitrine-head">${selo(p)}<div><b>${esc(p)}</b><span>${itens.length ? `${itens.length} aparelho(s) · ${brl(valor)}` : 'Nada anunciado'}</span></div></div>
+      ${itens.length ? `<div class="pf-chips">${itens.slice(0, 4).map(a => `<span title="${esc(codigoAparelho(a))}">${esc(nomeAparelho(a))}</span>`).join('')}${itens.length > 4 ? `<span class="mais">+${itens.length - 4}</span>` : ''}</div>` : ''}
     </div>`;
-  }).join('')}</div>`;
-}
-
-function plataformasBreakdown(vendas) {
-  const vs = vendas.filter(v => v.plataforma);
-  if (!vs.length) return `<p class="hint">Nenhuma venda com plataforma registrada neste mês.</p>`;
-  const total = vs.reduce((s, v) => s + v.cobrado, 0);
-  const grupos = [...new Set(vs.map(v => v.plataforma))]
-    .sort((a, b) => vs.filter(v => v.plataforma === b).reduce((s, v) => s + v.cobrado, 0) - vs.filter(v => v.plataforma === a).reduce((s, v) => s + v.cobrado, 0));
-  return `<div class="plist">${grupos.map((p, i) => {
-    const ps = vs.filter(v => v.plataforma === p);
-    const val = ps.reduce((s, v) => s + v.cobrado, 0);
-    return `<div class="row">
-      <div class="row-top"><span><b>${esc(p)}</b> <span class="muted">· ${ps.length} venda(s)</span></span><span>${brl(val)} <span class="muted">${pct((val / total) * 100)}</span></span></div>
-      <div class="track"><div style="width:${(val / total) * 100}%;background:${CORES_PLATAFORMA[i % CORES_PLATAFORMA.length]}"></div></div>
-    </div>`;
-  }).join('')}</div>`;
+  };
+  return `<div class="pf-vitrines">
+    ${ordem.map(p => cartao(p, grupos[p] || [])).join('')}
+    ${semAnuncio.length ? `<div class="pf-vitrine alerta">
+      <div class="pf-vitrine-head"><span class="pf-selo" style="--c:var(--red);width:32px;height:32px">⚠️</span><div><b>Sem anúncio</b><span>${semAnuncio.length} aparelho(s) · ${brl(semAnuncio.reduce((s, a) => s + (a.precoVenda || 0), 0))}</span></div></div>
+      <div class="pf-chips">${semAnuncio.slice(0, 6).map(a => `<button data-action="editar-aparelho" data-id="${a.id}" title="Marcar onde anunciar">${esc(nomeAparelho(a))} ✎</button>`).join('')}${semAnuncio.length > 6 ? `<span class="mais">+${semAnuncio.length - 6}</span>` : ''}</div>
+    </div>` : ''}
+  </div>`;
 }
 
 function chart6m() {
