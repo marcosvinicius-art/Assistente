@@ -375,6 +375,12 @@ function emEstoque() {
   return state.aparelhos.filter(a => a.status === 'estoque');
 }
 
+// Em manutenção o aparelho continua sendo da loja (conta no estoque e no
+// patrimônio), mas não está na mão para vender.
+function disponiveis() {
+  return emEstoque().filter(a => !a.manutencao);
+}
+
 function resumoMes(ym) {
   const vendas = state.vendas.filter(v => monthOf(v.data) === ym);
   const fat = vendas.reduce((s, v) => s + v.cobrado, 0);
@@ -703,7 +709,7 @@ function codigoAparelho(a) {
 function estoqueFiltrado(situacao = ui.estoqueFiltro) {
   const busca = ui.estoqueBusca.toLowerCase();
   return state.aparelhos.filter(a =>
-    (situacao === 'todos' || a.status === situacao) &&
+    (situacao === 'todos' || (situacao === 'manutencao' ? a.status === 'estoque' && a.manutencao : a.status === situacao)) &&
     (!ui.estoqueCondicao || a.condicao === ui.estoqueCondicao) &&
     (!ui.estoqueMarca || (a.marca || 'Sem marca') === ui.estoqueMarca) &&
     (!ui.estoqueOrigem || (a.origem === 'troca' ? 'troca' : 'compra') === ui.estoqueOrigem) &&
@@ -734,6 +740,7 @@ function renderEstoque() {
   const diasMedio = est.length ? est.reduce((s, a) => s + daysBetween(a.dataCompra), 0) / est.length : 0;
   const parados = est.filter(a => daysBetween(a.dataCompra) >= state.config.diasAlerta).length;
   const semPreco = est.filter(a => !a.precoVenda).length;
+  const emManut = est.filter(a => a.manutencao).length;
   const visao = ui.estoqueVisao;
   const opcoes = (bind, todos, lista) => `<select class="sk-select ${ui[bind] ? 'on' : ''}" data-bind="${bind}"><option value="">${todos}</option>${lista.map(([v, n]) => `<option value="${esc(v)}" ${ui[bind] === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
   const marcas = [...new Set(state.aparelhos.map(a => a.marca || 'Sem marca'))].sort();
@@ -745,7 +752,7 @@ function renderEstoque() {
 
   return `
     <div class="sk-stats">
-      ${stat('📦', 'blue', 'Itens em estoque', est.length, `${Math.round(diasMedio)} dias parados em média`)}
+      ${stat('📦', 'blue', 'Itens em estoque', est.length, emManut ? `<span style="color:var(--amber)">🔧 ${emManut} em manutenção</span> · ${Math.round(diasMedio)} dias em média` : `${Math.round(diasMedio)} dias parados em média`)}
       ${stat('💰', 'amber', 'Valor em custo', brl(custo), 'Dinheiro empatado no estoque')}
       ${stat('🏷️', 'blue', 'Valor de venda', brl(prev), semPreco ? `<span class="neg">${semPreco} item(ns) sem preço</span>` : 'Todos com preço')}
       ${stat('📈', 'green', 'Lucro previsto', `<span class="${prev - custo >= 0 ? 'pos' : 'neg'}">${brl(prev - custo)}</span>`,
@@ -772,7 +779,7 @@ function renderEstoque() {
       </nav>
       <div class="sk-filtros">
         <label class="sk-busca"><span>🔍</span><input type="search" placeholder="Buscar por código, modelo, IMEI, cor ou fornecedor" data-bind="estoqueBusca" value="${esc(ui.estoqueBusca)}"></label>
-        ${visao === 'itens' ? `<div class="tabs sk-seg">${[['estoque', 'Em estoque'], ['vendido', 'Vendidos'], ['todos', 'Todos']].map(([k, n]) => `<button class="${ui.estoqueFiltro === k ? 'on' : ''}" data-action="filtro-estoque" data-v="${k}">${n}</button>`).join('')}</div>` : ''}
+        ${visao === 'itens' ? `<div class="tabs sk-seg">${[['estoque', 'Em estoque'], ['manutencao', `🔧 Manutenção${emManut ? ` <span class="sk-conta">${emManut}</span>` : ''}`], ['vendido', 'Vendidos'], ['todos', 'Todos']].map(([k, n]) => `<button class="${ui.estoqueFiltro === k ? 'on' : ''}" data-action="filtro-estoque" data-v="${k}">${n}</button>`).join('')}</div>` : ''}
         ${opcoes('estoqueCondicao', 'Condição', ['Novo', 'Seminovo', 'Usado', 'Vitrine', 'Recondicionado'].map(c => [c, c]))}
         ${opcoes('estoqueMarca', 'Marca', marcas.map(m => [m, m]))}
         ${opcoes('estoqueOrigem', 'Origem', [['compra', 'Compra'], ['troca', 'Troca']])}
@@ -817,7 +824,7 @@ function tabelaItens() {
           <div class="cell-sub"><span class="erp-cod">${codigo}</span>${a.cor ? ` · ${esc(a.cor)}` : ''}${a.bateria ? ` · 🔋 ${esc(a.bateria)}%` : ''}${a.anuncios && a.anuncios.length ? ` · 📣 ${a.anuncios.length}` : ''}</div>
         </div></div></td>
         <td class="erp-mono">${esc(a.imei || '—')}</td>
-        <td>${a.condicao ? `<span class="sk-pill sk-${COR_CONDICAO[a.condicao] || 'gray'}">${esc(a.condicao)}</span>` : ''}${a.origem === 'troca' ? ' <span class="sk-pill sk-amber">Troca</span>' : ''}${a.sinal && !venda ? ` <span class="sk-pill sk-blue" title="${esc(a.sinal.cliente || '')}">Sinal ${brl(a.sinal.valor)}</span>` : ''}</td>
+        <td>${a.condicao ? `<span class="sk-pill sk-${COR_CONDICAO[a.condicao] || 'gray'}">${esc(a.condicao)}</span>` : ''}${a.origem === 'troca' ? ' <span class="sk-pill sk-amber">Troca</span>' : ''}${a.sinal && !venda ? ` <span class="sk-pill sk-blue" title="${esc(a.sinal.cliente || '')}">Sinal ${brl(a.sinal.valor)}</span>` : ''}${a.manutencao ? `<div class="sk-manut" title="${esc(a.manutencao.obs || '')}">🔧 ${esc(a.manutencao.motivo)}${a.manutencao.local ? ' · ' + esc(a.manutencao.local) : ''}<span>há ${daysBetween(a.manutencao.saida)} dia(s)${a.manutencao.previsao ? ` · volta ${fmtDate(a.manutencao.previsao)}` : ''}</span></div>` : ''}</td>
         <td>${fmtDate(a.dataCompra)}<div class="cell-sub">${esc(a.fornecedor || '')}</div></td>
         <td class="num"><span class="sk-dias sk-${nivel}">${dias} ${dias === 1 ? 'dia' : 'dias'}</span></td>
         <td class="num">${brl(a.custo)}</td>
@@ -826,7 +833,7 @@ function tabelaItens() {
         <td class="num">${preco ? `<div class="sk-marg"><div class="sk-meter"><i class="${margem < 0 ? 'neg' : ''}" style="width:${Math.max(0, Math.min(100, margem * 2))}%"></i></div>${pct(margem)}</div>` : '—'}</td>
         ${sit ? `<td>${venda ? `<span class="sk-pill sk-gray">Vendido ${fmtDate(venda.data)}</span>` : '<span class="sk-pill sk-green">Disponível</span>'}</td>` : ''}
         <td class="num erp-btns">
-          ${venda ? '' : `<button class="btn sm primary" data-action="vender" data-id="${a.id}">Vender</button>`}
+          ${venda ? '' : a.manutencao ? `<button class="btn sm sk-voltou" data-action="retorno-manutencao" data-id="${a.id}">↩ Voltou</button>` : `<button class="btn sm primary" data-action="vender" data-id="${a.id}">Vender</button><button class="sk-icone" data-action="manutencao" data-id="${a.id}" title="Mandar para manutenção">🔧</button>`}
           <button class="sk-icone" data-action="editar-aparelho" data-id="${a.id}" title="Editar">✎</button>
           ${venda ? '' : `<button class="sk-icone perigo" data-action="excluir-aparelho" data-id="${a.id}" title="Excluir">🗑</button>`}
         </td>
@@ -871,11 +878,16 @@ function tabelaPorModelo() {
 function tabelaMovimentos() {
   const movs = [];
   estoqueFiltrado('todos').forEach(a => {
-    movs.push({ data: a.dataCompra, tipo: a.origem === 'troca' ? 'Entrada · troca' : 'Entrada · compra', cls: 'b-green', a, quem: a.fornecedor || '', valor: a.custo });
+    movs.push({ data: a.dataCompra, tipo: a.origem === 'troca' ? 'Entrada · troca' : 'Entrada · compra', cls: 'b-green', a, quem: a.fornecedor || '', valor: round2(a.custo - (a.custoManutencao || 0)) });
     const v = a.status === 'vendido' && state.vendas.find(x => x.aparelhoId === a.id);
     if (v) movs.push({ data: v.data, tipo: 'Saída · venda', cls: 'b-red', a, quem: v.cliente || '', valor: v.cobrado });
+    [...(a.manutencoes || []), ...(a.manutencao ? [a.manutencao] : [])].forEach(m => {
+      movs.push({ data: m.saida, tipo: 'Manutenção · saiu', cls: 'b-amber', a, quem: [m.motivo, m.local].filter(Boolean).join(' · '), valor: 0 });
+      if (m.volta) movs.push({ data: m.volta, tipo: 'Manutenção · voltou', cls: 'b-blue', a, quem: [m.motivo, m.local].filter(Boolean).join(' · '), valor: m.valor });
+    });
   });
-  movs.sort((x, y) => y.data.localeCompare(x.data));
+  movs.forEach((m, i) => (m.i = i));
+  movs.sort((x, y) => y.data.localeCompare(x.data) || y.i - x.i);
   return `<div class="table-wrap"><table class="erp-tabela">
     <thead><tr><th>Data</th><th>Movimento</th><th>Código</th><th>Produto</th><th>IMEI / Série</th><th>Fornecedor / Cliente</th><th class="num">Valor</th></tr></thead>
     <tbody>${movs.length ? movs.map(m => `<tr>
@@ -885,7 +897,7 @@ function tabelaMovimentos() {
       <td class="cell-title">${esc(nomeAparelho(m.a))}</td>
       <td class="erp-mono">${esc(m.a.imei || '—')}</td>
       <td>${esc(m.quem || '—')}</td>
-      <td class="num">${brl(m.valor)}</td>
+      <td class="num">${m.valor ? brl(m.valor) : "—"}</td>
     </tr>`).join('') : '<tr><td colspan="7" class="empty">Nenhuma movimentação.</td></tr>'}</tbody>
   </table></div>`;
 }
@@ -921,7 +933,7 @@ function formAparelho(a) {
       <label class="field">Saúde da bateria (%)<input name="bateria" type="number" min="0" max="100" value="${esc(a.bateria)}"></label>
       <label class="field">Fornecedor<input name="fornecedor" value="${esc(a.fornecedor)}"></label>
       <label class="field">Data da compra<input name="dataCompra" type="date" value="${a.dataCompra}" required></label>
-      <label class="field">Valor pago (custo)<input name="custo" ${ATTR_DINHEIRO} value="${campoDinheiro(a.custo)}" required></label>
+      <label class="field">Valor pago (custo)<input name="custo" ${ATTR_DINHEIRO} value="${campoDinheiro(a.custo)}" required>${a.custoManutencao ? `<span class="aviso-imei">Já inclui ${brl(a.custoManutencao)} de manutenção</span>` : ''}</label>
       <label class="field">Preço de venda previsto<input name="precoVenda" ${ATTR_DINHEIRO} value="${campoDinheiro(a.precoVenda)}"></label>
       <div class="field" style="justify-content:flex-end"><div class="summary" id="prevLucro"></div></div>
       <label class="field full">Observações<textarea name="obs" rows="2">${esc(a.obs)}</textarea></label>
@@ -971,7 +983,9 @@ function salvarAparelho(form) {
     const a = state.aparelhos.find(x => x.id === id);
     Object.assign(a, dados);
     const l = state.caixa.find(x => x.ref === 'compra:' + id);
-    if (l) Object.assign(l, { valor: a.custo, data: a.dataCompra, descricao: 'Compra ' + nomeAparelho(a) });
+    // O custo do aparelho inclui o que já foi pago em manutenção, mas a saída
+    // da compra no caixa é só o valor pago na compra.
+    if (l) Object.assign(l, { valor: round2(a.custo - (a.custoManutencao || 0)), data: a.dataCompra, descricao: 'Compra ' + nomeAparelho(a) });
     if (form.temSinal) sincronizarSinal(a);
     const v = state.vendas.find(x => x.aparelhoId === id);
     if (v) Object.assign(v, { custo: a.custo, lucro: round2(v.liquido - a.custo), dataCompra: a.dataCompra, descricao: nomeAparelho(a) });
@@ -1032,8 +1046,74 @@ function excluirAparelho(id) {
   const a = state.aparelhos.find(x => x.id === id);
   if (!confirm(`Excluir ${nomeAparelho(a)}? O lançamento de compra${a.sinal ? ' e o sinal do cliente' : ''} no caixa também ${a.sinal ? 'serão removidos' : 'será removido'}.`)) return;
   state.aparelhos = state.aparelhos.filter(x => x.id !== id);
-  state.caixa = state.caixa.filter(x => x.ref !== 'compra:' + id && x.ref !== 'sinal:' + id);
+  state.caixa = state.caixa.filter(x => x.ref !== 'compra:' + id && x.ref !== 'sinal:' + id && x.ref !== 'manut:' + id);
   save(); rerender(); toast('Aparelho excluído.');
+}
+
+/* ---------- Manutenção ---------- */
+// O aparelho sai para conserto e fica fora da venda até voltar. Na volta, o que
+// foi pago entra no custo dele (o lucro da venda já desconta o conserto) e sai
+// do caixa como "Manutenção". Cada ida fica no histórico (a.manutencoes).
+const MOTIVOS_MANUTENCAO = ['Troca de tela', 'Troca de bateria', 'Placa', 'Câmera', 'Conector de carga', 'Desbloqueio / software', 'Limpeza / revisão', 'Outro'];
+
+function formManutencao(a) {
+  return `<form data-form="manutencao" data-id="${a.id}">
+    <p class="hint" style="margin-bottom:12px"><b>${esc(nomeAparelho(a))}</b>${a.imei ? ' · IMEI ' + esc(a.imei) : ''} — enquanto estiver em manutenção, ele não aparece para venda.</p>
+    <div class="form-grid">
+      <label class="field">Motivo<select name="motivo">${MOTIVOS_MANUTENCAO.map(m => `<option>${m}</option>`).join('')}</select></label>
+      <label class="field">Onde está (técnico / loja)<input name="local" placeholder="Ex.: Assistência do João"></label>
+      <label class="field">Saiu em<input name="saida" type="date" value="${todayISO()}" required></label>
+      <label class="field">Previsão de volta<input name="previsao" type="date"></label>
+      <label class="field">Valor orçado<input name="orcado" ${ATTR_DINHEIRO} placeholder="Se já souber"></label>
+      <label class="field full">Detalhes<input name="obs" placeholder="Ex.: tela trincada no canto, Face ID ok"></label>
+    </div>
+    <div class="form-actions"><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Mandar para manutenção</button></div>
+  </form>`;
+}
+
+function salvarManutencao(form) {
+  const f = Object.fromEntries(new FormData(form));
+  const a = state.aparelhos.find(x => x.id === form.dataset.id);
+  a.manutencao = { motivo: f.motivo, local: f.local.trim(), saida: f.saida, previsao: f.previsao || '', orcado: dinheiro(f.orcado), obs: f.obs.trim() };
+  save(); closeModal(); rerender(); toast(`${nomeAparelho(a)} foi para manutenção.`);
+}
+
+function formRetorno(a) {
+  const m = a.manutencao;
+  return `<form data-form="retorno" data-id="${a.id}">
+    <div class="summary" style="margin-bottom:14px">
+      <div><span>Aparelho</span><b>${esc(nomeAparelho(a))}</b></div>
+      <div><span>Motivo</span><span>${esc(m.motivo)}${m.local ? ' · ' + esc(m.local) : ''}</span></div>
+      <div><span>Saiu em</span><span>${fmtDate(m.saida)} (${daysBetween(m.saida)} dias atrás)</span></div>
+      <div><span>Custo atual do aparelho</span><span>${brl(a.custo)}</span></div>
+    </div>
+    <div class="form-grid">
+      <label class="field">Voltou em<input name="volta" type="date" value="${todayISO()}" required></label>
+      <label class="field">Quanto pagou no conserto<input name="valor" ${ATTR_DINHEIRO} value="${campoDinheiro(m.orcado || '')}"></label>
+      <label class="check full"><input type="checkbox" name="doCaixa" checked> Pago com dinheiro do caixa (lança a saída "Manutenção")</label>
+      <label class="field">Bateria depois (%)<input name="bateria" type="number" min="0" max="100" value="${esc(a.bateria)}"></label>
+      <label class="field">Condição depois<select name="condicao">${['Novo', 'Seminovo', 'Usado', 'Vitrine', 'Recondicionado'].map(c => `<option ${a.condicao === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+      <p class="hint full">O valor do conserto soma no custo do aparelho, então o lucro da venda já sai certo.</p>
+    </div>
+    <div class="form-actions"><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Voltou para o estoque</button></div>
+  </form>`;
+}
+
+function salvarRetorno(form) {
+  const f = Object.fromEntries(new FormData(form));
+  const a = state.aparelhos.find(x => x.id === form.dataset.id);
+  const valor = dinheiro(f.valor);
+  if (valor < 0) return toast('O valor não pode ser negativo.');
+  (a.manutencoes = a.manutencoes || []).push({ ...a.manutencao, volta: f.volta, valor });
+  a.manutencao = null; // null, não delete: o servidor mescla o PATCH e manteria o campo antigo
+  a.bateria = f.bateria;
+  a.condicao = f.condicao;
+  if (valor) {
+    a.custo = round2(a.custo + valor);
+    a.custoManutencao = round2((a.custoManutencao || 0) + valor);
+    if (f.doCaixa) state.caixa.push({ id: uid(), data: f.volta, tipo: 'saida', categoria: 'Manutenção', descricao: 'Manutenção ' + nomeAparelho(a) + ' — ' + a.manutencoes.at(-1).motivo, valor, ref: 'manut:' + a.id });
+  }
+  save(); closeModal(); rerender(); toast(`${nomeAparelho(a)} voltou para o estoque${valor ? ` — custo agora ${brl(a.custo)}` : ''}.`);
 }
 
 /* ---------- Vendas ---------- */
@@ -1110,8 +1190,9 @@ function renderVendas() {
 }
 
 function formVenda(aparelhoId) {
-  const est = emEstoque().sort((a, b) => nomeAparelho(a).localeCompare(nomeAparelho(b)));
-  if (!est.length) return `<p class="hint">Não há aparelhos em estoque. Cadastre uma compra primeiro.</p>
+  const est = disponiveis().sort((a, b) => nomeAparelho(a).localeCompare(nomeAparelho(b)));
+  const fora = emEstoque().length - est.length;
+  if (!est.length) return `<p class="hint">${fora ? `Os ${fora} aparelho(s) do estoque estão em manutenção. Marque a volta na tela de Estoque para poder vender.` : 'Não há aparelhos em estoque. Cadastre uma compra primeiro.'}</p>
     <div class="form-actions"><button class="btn primary" data-action="nova-compra">+ Comprar aparelho</button></div>`;
   const sel = est.find(a => a.id === aparelhoId) || est[0];
   const max = state.config.taxas.credito.length;
@@ -2033,6 +2114,8 @@ document.addEventListener('click', e => {
   switch (el.dataset.action) {
     case 'nova-compra': return openModal('Comprar aparelho', formAparelho());
     case 'editar-aparelho': return openModal('Editar aparelho', formAparelho(state.aparelhos.find(a => a.id === id)));
+    case 'manutencao': return openModal('Mandar para manutenção', formManutencao(state.aparelhos.find(a => a.id === id)));
+    case 'retorno-manutencao': return openModal('Voltou da manutenção', formRetorno(state.aparelhos.find(a => a.id === id)));
     case 'excluir-aparelho': return excluirAparelho(id);
     case 'nova-venda': return openModal('Nova venda', formVenda());
     case 'vender': return openModal('Nova venda', formVenda(id));
@@ -2115,7 +2198,7 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', e => {
   const form = e.target;
   e.preventDefault();
-  ({ aparelho: salvarAparelho, venda: salvarVenda, lancamento: salvarLancamento, config: salvarConfig, brinde: salvarBrinde, insumo: salvarInsumo, saque: salvarSaque })[form.dataset.form]?.(form);
+  ({ aparelho: salvarAparelho, venda: salvarVenda, lancamento: salvarLancamento, config: salvarConfig, brinde: salvarBrinde, insumo: salvarInsumo, saque: salvarSaque, manutencao: salvarManutencao, retorno: salvarRetorno })[form.dataset.form]?.(form);
 });
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });

@@ -335,12 +335,12 @@ label.check input { width: auto; }
 .sk-limpar:hover { color: var(--text); }
 
 .sk-tabela thead th { background: var(--surface-2); border-top: 1px solid var(--border); font-size: 11.5px; letter-spacing: .03em; }
-.sk-tabela th, .sk-tabela td { padding-left: 8px; padding-right: 8px; }
+.sk-tabela th, .sk-tabela td { padding-left: 7px; padding-right: 7px; }
 .sk-tabela td { padding-top: 11px; padding-bottom: 11px; }
 .sk-prod { display: flex; align-items: center; gap: 10px; }
 .sk-prod .cell-sub { margin-top: 3px; }
 .sk-prod .erp-cod { font-size: 10.5px; padding: 1px 5px; }
-.sk-av { width: 32px; height: 32px; flex-shrink: 0; border-radius: 9px; display: grid; place-items: center; font-weight: 700; font-size: 14px; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent); }
+.sk-av { width: 28px; height: 28px; flex-shrink: 0; border-radius: 9px; display: grid; place-items: center; font-weight: 700; font-size: 14px; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent); }
 .sk-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
 .sk-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .sk-green { background: var(--green-soft); color: var(--green); }
@@ -358,7 +358,7 @@ td .sk-pill + .sk-pill { margin-left: 4px; }
 .sk-dias.sk-cinza { color: var(--muted); }
 .sk-marg { display: inline-flex; align-items: center; gap: 6px; }
 .sk-marg .sk-meter { width: 32px; margin: 0; }
-.sk-icone { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; vertical-align: middle; margin-left: 4px; }
+.sk-icone { width: 27px; height: 28px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; vertical-align: middle; margin-left: 3px; }
 .sk-icone:hover { color: var(--text); border-color: #52525b; background: #262626; }
 .sk-icone.perigo:hover { color: var(--red); border-color: rgba(248, 113, 113, .4); background: var(--red-soft); }
 .sk-vazio { text-align: center; padding: 48px 20px 56px; color: var(--muted); }
@@ -463,3 +463,10 @@ td .cell-sub + .badge { margin-top: 4px; }
 .auth-sub { margin: -6px 0 4px; text-align: center; color: var(--muted); font-size: 12.5px; }
 /* Texto longo (termos da garantia) fica pesado em negrito, herdado do rótulo. */
 label.field textarea { font-weight: 400; line-height: 1.5; }
+
+/* Manutenção no estoque */
+.sk-manut { margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--amber); white-space: normal; max-width: 170px; line-height: 1.35; }
+.sk-manut span { display: block; font-weight: 400; color: var(--muted); font-size: 11.5px; margin-top: 1px; }
+.sk-voltou { border-color: rgba(251, 191, 36, .45); color: var(--amber); }
+.sk-voltou:hover { background: var(--amber-soft); }
+.sk-seg .sk-conta { font-size: 11px; padding: 0 6px; margin-left: 2px; background: var(--amber-soft); color: var(--amber); }
