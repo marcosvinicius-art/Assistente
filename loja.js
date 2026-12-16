@@ -417,6 +417,8 @@ const ui = {
   estoqueFiltro: 'estoque',
   estoqueBusca: '',
   estoqueVisao: 'itens',
+  boletoFiltro: 'mes',
+  boletoBusca: '',
   estoqueCondicao: '',
   estoqueMarca: '',
   estoqueOrigem: '',
@@ -1823,40 +1825,110 @@ function salvarInsumo(form) {
 }
 
 /* ---------- Boletos ---------- */
-// Lista todas as parcelas de boleto (de todas as vendas) vencendo no mês
-// escolhido, pra marcar mês a mês se o cliente pagou. Separado da aba Vendas
-// porque o lojista confere isso mensalmente, não venda por venda.
-function renderBoletos() {
+// Contas a receber: todas as parcelas de boleto (de todas as vendas). O lojista
+// confere mês a mês quem pagou; atrasados e "a vencer" olham todos os meses,
+// porque dívida velha não pode sumir só porque o mês virou.
+function parcelasBoleto() {
   const todas = [];
   state.vendas.forEach(v => (v.boletos || []).forEach(b => todas.push({ v, b })));
-  const doMes = todas.filter(x => monthOf(x.b.vencimento) === ui.mes).sort((a, b) => a.b.vencimento.localeCompare(b.b.vencimento));
+  return todas;
+}
+
+function situacaoBoleto(b) {
+  if (b.pago) return { cls: 'sk-green', txt: 'Pago', ordem: 3 };
+  // daysBetween nunca dá negativo; aqui o sinal importa (atrasado x a vencer).
+  const d = Math.round((new Date(b.vencimento + 'T00:00:00') - new Date(todayISO() + 'T00:00:00')) / 86400000);
+  if (d < 0) return { cls: 'sk-red', txt: `Atrasado ${-d} dia${d === -1 ? '' : 's'}`, ordem: 0 };
+  if (d === 0) return { cls: 'sk-amber', txt: 'Vence hoje', ordem: 1 };
+  return { cls: d <= 7 ? 'sk-amber' : 'sk-blue', txt: `Vence em ${d} dia${d === 1 ? '' : 's'}`, ordem: 2 };
+}
+
+function iniciais(nome) {
+  const p = String(nome || '?').trim().split(/\s+/);
+  return esc(((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase());
+}
+
+function renderBoletos() {
+  const hoje = todayISO();
+  const todas = parcelasBoleto();
+  const doMes = todas.filter(x => monthOf(x.b.vencimento) === ui.mes);
   const pendentes = todas.filter(x => !x.b.pago);
-  const atrasados = pendentes.filter(x => x.b.vencimento < todayISO());
-  const totalMes = doMes.reduce((s, x) => s + x.b.valor, 0);
-  const totalPendente = pendentes.reduce((s, x) => s + x.b.valor, 0);
-  const totalAtrasado = atrasados.reduce((s, x) => s + x.b.valor, 0);
+  const atrasados = pendentes.filter(x => x.b.vencimento < hoje);
+  const semana = pendentes.filter(x => x.b.vencimento >= hoje && daysBetween(hoje, x.b.vencimento) <= 7);
+  const soma = l => l.reduce((s, x) => s + x.b.valor, 0);
+  const recebidoMes = soma(doMes.filter(x => x.b.pago));
+  const totalMes = soma(doMes);
+  const pctRecebido = totalMes ? (recebidoMes / totalMes) * 100 : 0;
+  const filtro = ui.boletoFiltro;
+  const busca = ui.boletoBusca.toLowerCase();
+  let lista = filtro === 'atrasados' ? atrasados
+    : filtro === 'avencer' ? pendentes.filter(x => x.b.vencimento >= hoje)
+    : filtro === 'pagos' ? doMes.filter(x => x.b.pago) : doMes;
+  if (busca) lista = lista.filter(({ v }) => [v.cliente, v.telefone, v.descricao, v.imei].join(' ').toLowerCase().includes(busca));
+  lista = [...lista].sort((a, b) => situacaoBoleto(a.b).ordem - situacaoBoleto(b.b).ordem || a.b.vencimento.localeCompare(b.b.vencimento));
+  const stat = (ic, cor, rot, val, sub, acao = '') => `<${acao ? `button data-action="filtro-boleto" data-v="${acao}"` : 'div'} class="card sk-stat ${acao ? 'sk-click' : ''} ${cor === 'red' && val !== brl(0) ? 'alerta' : ''}">
+      <div class="sk-ic" style="--c:var(--${cor});--cs:var(--${cor}-soft)">${ic}</div>
+      <div class="sk-stat-txt"><div class="sk-rot">${rot}</div><div class="sk-val">${val}</div><div class="sk-sub">${sub}</div></div>
+    </${acao ? 'button' : 'div'}>`;
+
+  // Clientes com mais dinheiro em aberto (todos os meses).
+  const devedores = {};
+  pendentes.forEach(({ v, b }) => {
+    const k = v.cliente || 'Sem nome';
+    const d = devedores[k] || (devedores[k] = { nome: k, tel: v.telefone, aberto: 0, atrasado: 0, parcelas: 0 });
+    d.aberto += b.valor; d.parcelas++;
+    if (b.vencimento < hoje) d.atrasado += b.valor;
+  });
+  const topDev = Object.values(devedores).sort((a, b) => b.atrasado - a.atrasado || b.aberto - a.aberto).slice(0, 6);
+
   return `
-    <div class="grid kpis">
-      <div class="card kpi"><div class="label">Boletos no mês</div><div class="value">${brl(totalMes)}</div><div class="sub">${doMes.length} parcela(s)</div></div>
-      <div class="card kpi"><div class="label">Em aberto (todo período)</div><div class="value">${brl(totalPendente)}</div><div class="sub">${pendentes.length} parcela(s)</div></div>
-      <div class="card kpi accent"><div class="label">Atrasados</div><div class="value ${atrasados.length ? 'neg' : ''}">${brl(totalAtrasado)}</div><div class="sub">${atrasados.length} parcela(s)</div></div>
+    <div class="pf-topo">
+      <div><h2>Contas a receber</h2><p>Parcelas de boleto das suas vendas — marque quem pagou e cobre quem atrasou</p></div>
+      <div class="toolbar">${monthPicker()}</div>
     </div>
-    <div class="card">
-      <div class="card-head"><div class="toolbar">${monthPicker()}</div></div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>Vencimento</th><th>Cliente</th><th>Aparelho</th><th>Parcela</th><th class="num">Valor</th><th>Data pagamento</th><th></th></tr></thead>
-        <tbody>
-          ${doMes.length ? doMes.map(({ v, b }) => `<tr>
-            <td>${!b.pago && b.vencimento < todayISO() ? `<b class="neg">${fmtDate(b.vencimento)} (atrasado)</b>` : fmtDate(b.vencimento)}</td>
-            <td>${esc(v.cliente || '—')}${v.telefone ? `<div class="cell-sub">${esc(v.telefone)}</div>` : ''}</td>
-            <td>${esc(v.descricao)}</td>
-            <td>${b.n}/${v.boletos.length}</td>
-            <td class="num">${brl(b.valor)}</td>
-            <td><input type="date" data-action="data-boleto" data-venda="${v.id}" data-parcela="${b.n}" value="${b.dataPagamento || ''}"></td>
-            <td class="num"><label class="check"><input type="checkbox" data-action="marcar-boleto" data-venda="${v.id}" data-parcela="${b.n}" ${b.pago ? 'checked' : ''}> Pago</label></td>
-          </tr>`).join('') : `<tr><td colspan="7" class="empty">Nenhum boleto vencendo neste mês.</td></tr>`}
-        </tbody>
-      </table></div>
+    <div class="sk-stats">
+      ${stat('📅', 'blue', `A receber em ${monthLabel(ui.mes)}`, brl(totalMes), `${doMes.length} parcela(s)`)}
+      ${stat('✅', 'green', 'Recebido no mês', `<span class="pos">${brl(recebidoMes)}</span>`, `<div class="sk-meter"><i style="width:${pctRecebido}%"></i></div>${pct(pctRecebido)} do mês`)}
+      ${stat('⏳', 'amber', 'Vencem em 7 dias', brl(soma(semana)), `${semana.length} parcela(s)`, 'avencer')}
+      ${stat('🚨', 'red', 'Atrasados', brl(soma(atrasados)), atrasados.length ? `${atrasados.length} parcela(s) · ver →` : 'Ninguém atrasado', 'atrasados')}
+      ${stat('💼', 'blue', 'Em aberto (total)', brl(soma(pendentes)), `${pendentes.length} parcela(s) em ${Object.keys(devedores).length} cliente(s)`)}
+    </div>
+    <div class="grid cols-3-1 pf-lado">
+      <div class="card sk-painel">
+        <div class="sk-filtros" style="padding-top:0">
+          <div class="tabs sk-seg">${[['mes', 'Do mês'], ['avencer', 'A vencer'], ['atrasados', `Atrasados${atrasados.length ? ` <span class="sk-conta bol-conta">${atrasados.length}</span>` : ''}`], ['pagos', 'Pagos']].map(([k, n]) => `<button class="${filtro === k ? 'on' : ''}" data-action="filtro-boleto" data-v="${k}">${n}</button>`).join('')}</div>
+          <label class="sk-busca"><span>🔍</span><input type="search" placeholder="Buscar cliente, telefone ou aparelho" data-bind="boletoBusca" value="${esc(ui.boletoBusca)}"></label>
+        </div>
+        ${filtro === 'atrasados' || filtro === 'avencer' ? `<p class="hint" style="margin:-4px 0 10px">Mostrando ${filtro === 'atrasados' ? 'atrasados' : 'parcelas a vencer'} de todos os meses.</p>` : ''}
+        ${lista.length ? `<div class="table-wrap"><table class="erp-tabela sk-tabela">
+          <thead><tr><th>Vencimento</th><th>Cliente</th><th>Aparelho</th><th>Parcela</th><th class="num">Valor</th><th>Pago em</th><th class="erp-btns"></th></tr></thead>
+          <tbody>${lista.map(({ v, b }) => {
+            const st = situacaoBoleto(b);
+            const pagas = v.boletos.filter(x => x.pago).length;
+            return `<tr>
+              <td><div class="cell-title">${fmtDate(b.vencimento)}</div><span class="sk-pill ${st.cls}" style="margin-top:4px">${st.txt}</span></td>
+              <td><div class="sk-prod"><span class="bol-av">${iniciais(v.cliente)}</span><div><div class="cell-title">${esc(v.cliente || 'Sem nome')}</div><div class="cell-sub">${esc(v.telefone || 'sem telefone')}</div></div></div></td>
+              <td>${esc(v.descricao)}</td>
+              <td><div class="bol-parc"><b>${b.n}/${v.boletos.length}</b><div class="bol-pontos">${v.boletos.map(x => `<i class="${x.pago ? 'ok' : x.n === b.n ? 'esta' : ''}"></i>`).join('')}</div></div><div class="cell-sub">${pagas} paga(s)</div></td>
+              <td class="num"><b>${brl(b.valor)}</b></td>
+              <td><input class="bol-data" type="date" data-action="data-boleto" data-venda="${v.id}" data-parcela="${b.n}" value="${b.dataPagamento || ''}"></td>
+              <td class="num erp-btns">
+                ${b.pago ? `<button class="btn sm" data-action="boleto-pagar" data-venda="${v.id}" data-parcela="${b.n}" title="Desfazer">↩ Desfazer</button>`
+                  : `<button class="btn sm primary" data-action="boleto-pagar" data-venda="${v.id}" data-parcela="${b.n}">✓ Recebi</button>${digitos(v.telefone).length >= 10 ? `<button class="sk-icone" data-action="cobrar-boleto" data-venda="${v.id}" data-parcela="${b.n}" title="Cobrar no WhatsApp">💬</button>` : ''}`}
+              </td>
+            </tr>`;
+          }).join('')}</tbody>
+          <tfoot><tr><td colspan="4"><b>${lista.length} parcela(s)</b></td><td class="num"><b>${brl(soma(lista))}</b></td><td colspan="2"></td></tr></tfoot>
+        </table></div>` : `<div class="sk-vazio"><div>${filtro === 'atrasados' ? '🎉' : '📭'}</div><b>${filtro === 'atrasados' ? 'Nenhum boleto atrasado' : 'Nenhuma parcela aqui'}</b><p>${filtro === 'mes' ? `Nenhum boleto vence em ${monthLabel(ui.mes)}.` : 'Troque o filtro ou o mês para ver outras parcelas.'}</p></div>`}
+      </div>
+      <div class="card">
+        <div class="card-head"><div><h3>Quem está devendo</h3><p>Saldo em aberto por cliente</p></div></div>
+        ${topDev.length ? `<div class="bol-devs">${topDev.map(d => `<div class="bol-dev">
+          <span class="bol-av">${iniciais(d.nome)}</span>
+          <div><b>${esc(d.nome)}</b><span>${d.parcelas} parcela(s)${d.atrasado ? ` · <em class="neg">${brl(d.atrasado)} atrasado</em>` : ''}</span></div>
+          <strong>${brl(d.aberto)}</strong>
+        </div>`).join('')}</div>` : '<p class="hint">Ninguém devendo. 🎉</p>'}
+      </div>
     </div>`;
 }
 
@@ -1865,7 +1937,11 @@ function marcarBoletoPago(vendaId, n, pago) {
   const b = v && v.boletos && v.boletos.find(x => x.n === n);
   if (!b) return;
   b.pago = pago;
+  // Ao marcar como recebido sem data, assume hoje; ao desfazer, limpa a data.
+  if (pago && !b.dataPagamento) b.dataPagamento = todayISO();
+  if (!pago) b.dataPagamento = null;
   save(); rerender();
+  toast(pago ? `Parcela ${b.n}/${v.boletos.length} de ${v.cliente || 'cliente'} marcada como paga.` : 'Pagamento desfeito.');
 }
 
 function definirDataBoleto(vendaId, n, data) {
@@ -1874,6 +1950,19 @@ function definirDataBoleto(vendaId, n, data) {
   if (!b) return;
   b.dataPagamento = data || null;
   save(); rerender();
+}
+
+function cobrarBoleto(vendaId, n) {
+  const v = state.vendas.find(x => x.id === vendaId);
+  const b = v && v.boletos && v.boletos.find(x => x.n === n);
+  if (!b) return;
+  let tel = digitos(v.telefone);
+  if (tel.length <= 11) tel = '55' + tel;
+  const atrasado = b.vencimento < todayISO();
+  const texto = `Olá${v.cliente ? ', ' + v.cliente.split(' ')[0] : ''}! Tudo bem? Aqui é da ${state.config.loja || 'loja'}.\n\n` +
+    `Passando para lembrar da parcela ${b.n}/${v.boletos.length} do boleto do ${v.descricao}, no valor de ${brl(b.valor)}, ` +
+    `${atrasado ? `que venceu em ${fmtDate(b.vencimento)}` : `com vencimento em ${fmtDate(b.vencimento)}`}.\n\nQualquer dúvida, é só chamar. Obrigado!`;
+  window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(texto), '_blank', 'noopener');
 }
 
 /* ---------- Parcelamento & Juros ---------- */
@@ -1964,6 +2053,14 @@ function precoParaMargem(custo, metaPct, taxaPct, repassar) {
   return div > 0 ? round2(custo / div) : null;
 }
 
+// Nota rápida da margem, para o lojista decidir sem fazer conta.
+function vereditoMargem(m) {
+  if (m <= 0) return { cls: 'red', ic: '⛔', txt: 'Prejuízo', dica: 'Nesse preço você perde dinheiro. Suba o preço ou pague menos no aparelho.' };
+  if (m < 10) return { cls: 'amber', ic: '⚠️', txt: 'Margem apertada', dica: 'Sobra pouco. Qualquer imprevisto (reparo, frete, desconto) come o lucro.' };
+  if (m < 20) return { cls: 'blue', ic: '👍', txt: 'Margem razoável', dica: 'Dá lucro, mas com pouca folga para negociar.' };
+  return { cls: 'green', ic: '🚀', txt: 'Ótimo negócio', dica: 'Boa margem, com espaço para dar desconto se precisar.' };
+}
+
 function renderSimulador() {
   const compra = dinheiro(ui.simCompra), venda = dinheiro(ui.simVenda), extras = dinheiro(ui.simExtras);
   const forma = ui.simForma;
@@ -1975,63 +2072,97 @@ function renderSimulador() {
   const meta = dinheiro(ui.simMeta);
   const sugerido = compra > 0 ? precoParaMargem(compra + extras, meta, taxaPara(forma, parcelas), repassar) : null;
   const sug = sugerido ? simulacao(compra, extras, sugerido, forma, parcelas, repassar) : null;
-  const sel = (bind, opcoes) => `<select data-bind="${bind}">${opcoes.map(([v, n]) => `<option value="${v}" ${ui[bind] === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+  const ver = vereditoMargem(s.margem);
+  const chips = (acao, atual, opcoes) => `<div class="tabs sk-seg sm-chips">${opcoes.map(([v, n]) => `<button class="${atual === v ? 'on' : ''}" data-action="${acao}" data-v="${v}">${n}</button>`).join('')}</div>`;
+  const campo = (rot, bind, dica) => `<label class="field">${rot}<div class="sm-moeda"><span>R$</span><input ${ATTR_DINHEIRO} data-bind="${bind}" value="${esc(ui[bind])}" placeholder="0,00"></div>${dica ? `<small class="sm-dica">${dica}</small>` : ''}</label>`;
+  // Barra "para onde vai o dinheiro": do que o cliente paga, quanto é taxa, custo e lucro.
+  const base = Math.max(s.cobrado, s.custo + s.taxaValor) || 1;
+  const fatia = (v, cor, nome) => v > 0 ? `<i style="width:${(v / base) * 100}%;background:${cor}" title="${nome}: ${brl(v)}"></i>` : '';
+  const formasTabela = [['pix', 1], ['dinheiro', 1], ['debito', 1], ...state.config.taxas.credito.map((_, i) => ['credito', i + 1])].map(([f, n]) => ({ f, n, r: simulacao(compra, extras, venda, f, n, repassar) }));
+  const melhorLucro = Math.max(...formasTabela.map(x => x.r.lucro));
 
   return `
-    <div class="grid cols-3-1">
+    <div class="pf-topo">
+      <div><h2>Simulador de margem</h2><p>Antes de fechar a compra: veja quanto sobra no bolso e por quanto precisa vender</p></div>
+      ${pronto ? `<button class="btn primary" data-action="sim-cadastrar">✓ Comprei — cadastrar no estoque</button>` : ''}
+    </div>
+    <div class="grid sm-grade">
       <div class="card">
-        <div class="card-head"><div><h3>Quanto vou ganhar?</h3><p>Antes de comprar: coloque quanto vai pagar no aparelho e por quanto pretende vender</p></div></div>
+        <div class="card-head"><div><h3>1. Os números do negócio</h3><p>Quanto vai pagar e por quanto pretende vender</p></div>${compra || venda || extras ? '<button class="sk-limpar" data-action="sim-limpar">✕ Limpar</button>' : ''}</div>
         <div class="form-grid">
-          <label class="field">Vou pagar no aparelho<input ${ATTR_DINHEIRO} data-bind="simCompra" value="${esc(ui.simCompra)}"></label>
-          <label class="field">Vou vender por (à vista)<input ${ATTR_DINHEIRO} data-bind="simVenda" value="${esc(ui.simVenda)}"></label>
-          <label class="field">Outros custos (película, capinha, frete, reparo)<input ${ATTR_DINHEIRO} data-bind="simExtras" value="${esc(ui.simExtras)}"></label>
-          <label class="field">Forma de pagamento${sel('simForma', Object.entries(FORMAS).map(([k, f]) => [k, f.nome]))}</label>
-          ${forma === 'credito' ? `<label class="field">Parcelas${sel('simParcelas', Array.from({ length: max }, (_, i) => [String(i + 1), `${i + 1}x (taxa ${pct(num(state.config.taxas.credito[i]))})`]))}</label>` : ''}
-          ${s.taxaPct ? `<label class="field">Taxa da maquininha${sel('simRepassar', [['sim', 'Cliente paga (repasso a taxa)'], ['nao', 'Eu pago (sai do meu lucro)']])}</label>` : ''}
+          ${campo('Vou pagar no aparelho', 'simCompra')}
+          ${campo('Vou vender por (à vista)', 'simVenda')}
+          ${campo('Outros custos', 'simExtras', 'Película, capinha, frete, reparo…')}
         </div>
-        ${pronto ? `
-        <div class="summary" style="margin-top:16px">
-          <div><span>Cliente paga</span><b>${brl(s.cobrado)}${forma === 'credito' ? ` <span class="muted">(${parcelas}x de ${brl(s.parcelaValor)})</span>` : ''}</b></div>
-          <div><span>Taxa da maquininha (${pct(s.taxaPct)})</span><span class="neg">${s.taxaValor ? '-' + brl(s.taxaValor) : '—'}</span></div>
-          <div><span>Você recebe</span><b>${brl(s.liquido)}</b></div>
-          <div><span>Custo total (aparelho + outros)</span><span>-${brl(s.custo)}</span></div>
-          <div class="total"><span>Lucro</span><span class="${s.lucro >= 0 ? 'pos' : 'neg'}">${brl(s.lucro)}</span></div>
-          <div><span>Margem sobre a venda</span><b class="${s.lucro >= 0 ? 'pos' : 'neg'}">${pct(s.margem)}</b></div>
-          <div><span>Retorno sobre o que você investiu</span><b class="${s.lucro >= 0 ? 'pos' : 'neg'}">${pct(s.markup)}</b></div>
+        <div class="sm-bloco">
+          <div class="sm-rot">Como o cliente vai pagar</div>
+          ${chips('sim-forma', forma, Object.entries(FORMAS).filter(([k]) => k !== 'misto' && k !== 'boleto').map(([k, f]) => [k, f.nome]))}
+          ${forma === 'credito' ? `<label class="field" style="margin-top:10px">Parcelas<select data-bind="simParcelas">${Array.from({ length: max }, (_, i) => `<option value="${i + 1}" ${String(parcelas) === String(i + 1) ? 'selected' : ''}>${i + 1}x — taxa ${pct(num(state.config.taxas.credito[i]))}</option>`).join('')}</select></label>` : ''}
         </div>
-        <div class="form-actions"><button class="btn primary" data-action="sim-cadastrar">Comprei — cadastrar no estoque</button></div>`
-        : `<p class="hint" style="margin-top:14px">Preencha quanto vai pagar e por quanto vai vender para ver o lucro e a margem.</p>`}
+        ${s.taxaPct ? `<div class="sm-bloco">
+          <div class="sm-rot">Taxa da maquininha (${pct(s.taxaPct)})</div>
+          ${chips('sim-repassar', ui.simRepassar, [['sim', 'Cliente paga'], ['nao', 'Eu pago']])}
+        </div>` : ''}
       </div>
-      <div class="card">
-        <div class="card-head"><div><h3>Por quanto vender?</h3><p>O preço para ter a margem que você quer</p></div></div>
-        <label class="field">Margem que eu quero (%)<input type="text" inputmode="decimal" data-bind="simMeta" value="${esc(ui.simMeta)}" placeholder="25"></label>
-        ${compra > 0 ? (sug ? `
-        <div class="summary" style="margin-top:14px">
-          <div class="total"><span>Venda por (à vista)</span><span>${brl(sugerido)}</span></div>
-          <div><span>Cliente paga</span><b>${brl(sug.cobrado)}${forma === 'credito' ? ` <span class="muted">(${parcelas}x)</span>` : ''}</b></div>
-          <div><span>Lucro</span><b class="pos">${brl(sug.lucro)}</b></div>
+
+      <div class="card sm-resultado ${pronto ? 'sm-' + ver.cls : ''}">
+        <div class="card-head"><div><h3>2. Resultado</h3><p>${pronto ? `${FORMAS[forma].nome}${forma === 'credito' ? ` em ${parcelas}x` : ''} · ${s.taxaPct ? (repassar ? 'cliente paga a taxa' : 'você paga a taxa') : 'sem taxa'}` : 'Preencha os valores ao lado'}</p></div></div>
+        ${pronto ? `
+        <div class="sm-lucro">
+          <div class="sm-rot">Seu lucro</div>
+          <div class="sm-grande ${s.lucro >= 0 ? 'pos' : 'neg'}">${brl(s.lucro)}</div>
+          <span class="sk-pill sk-${ver.cls === 'blue' ? 'blue' : ver.cls}">${ver.ic} ${ver.txt}</span>
+          <p class="sm-dica">${ver.dica}</p>
         </div>
-        <div class="form-actions"><button class="btn" data-action="sim-usar-preco" data-v="${sugerido}">Usar esse preço</button></div>`
-        : `<p class="hint" style="margin-top:14px">Com essa taxa da maquininha não dá para chegar a ${pct(meta)} de margem. Tente uma margem menor ou repasse a taxa ao cliente.</p>`)
-        : `<p class="hint" style="margin-top:14px">Preencha quanto vai pagar no aparelho.</p>`}
-        <p class="hint" style="margin-top:14px">Margem = lucro ÷ o que o cliente paga. Retorno = lucro ÷ o que você gastou no aparelho.</p>
+        <div class="sm-metricas">
+          <div><span>Margem</span><b class="${s.lucro >= 0 ? 'pos' : 'neg'}">${pct(s.margem)}</b></div>
+          <div><span>Retorno</span><b class="${s.lucro >= 0 ? 'pos' : 'neg'}">${pct(s.markup)}</b></div>
+          <div><span>Cliente paga</span><b>${brl(s.cobrado)}</b>${forma === 'credito' ? `<small>${parcelas}x ${brl(s.parcelaValor)}</small>` : ''}</div>
+        </div>
+        <div class="sm-rot" style="margin-top:16px">Para onde vai o dinheiro</div>
+        <div class="cx-barra sm-barra">${fatia(s.custo, '#71717a', 'Custo')}${fatia(s.taxaValor, 'var(--red)', 'Taxa')}${fatia(Math.max(0, s.lucro), 'var(--green)', 'Lucro')}</div>
+        <div class="cx-legenda">
+          <span><i style="background:#71717a"></i>Custo <b>${brl(s.custo)}</b></span>
+          ${s.taxaValor ? `<span><i style="background:var(--red)"></i>Taxa <b>${brl(s.taxaValor)}</b></span>` : ''}
+          <span><i style="background:var(--green)"></i>Lucro <b>${brl(s.lucro)}</b></span>
+        </div>`
+        : `<div class="sk-vazio" style="padding:30px 10px"><div>🧮</div><b>Coloque quanto vai pagar e por quanto vai vender</b><p>O lucro, a margem e a nota do negócio aparecem aqui na hora.</p></div>`}
+      </div>
+
+      <div class="card sm-meta">
+        <div class="card-head"><div><h3>3. Por quanto vender?</h3><p>Escolha a margem que você quer</p></div></div>
+        <div class="sm-bloco" style="margin-top:0">
+          ${chips('sim-meta', String(meta), [['10', '10%'], ['15', '15%'], ['20', '20%'], ['25', '25%'], ['30', '30%']])}
+          <label class="field" style="margin-top:10px">Ou digite (%)<input type="text" inputmode="decimal" data-bind="simMeta" value="${esc(ui.simMeta)}" placeholder="25"></label>
+        </div>
+        ${compra > 0 ? (sug ? `
+        <div class="sm-sugerido">
+          <div class="sm-rot">Venda por (à vista)</div>
+          <div class="sm-grande">${brl(sugerido)}</div>
+          <div class="sm-dica">Cliente paga ${brl(sug.cobrado)}${forma === 'credito' ? ` em ${parcelas}x` : ''} · lucro de <b class="pos">${brl(sug.lucro)}</b></div>
+          <button class="btn primary" style="margin-top:12px;width:100%" data-action="sim-usar-preco" data-v="${sugerido}">Usar esse preço</button>
+        </div>` : `<p class="hint sm-aviso">Com essa taxa da maquininha não dá para chegar a ${pct(meta)} de margem. Tente uma margem menor ou deixe o cliente pagar a taxa.</p>`)
+        : `<p class="hint sm-aviso">Preencha quanto vai pagar no aparelho para ver o preço certo.</p>`}
+        <p class="hint" style="margin-top:14px">Margem = lucro ÷ o que o cliente paga. Retorno = lucro ÷ o que você gastou.</p>
       </div>
     </div>
     ${pronto ? `
     <div class="card">
-      <div class="card-head"><div><h3>Margem em cada forma de pagamento</h3><p>Pagando ${brl(compra + extras)} e vendendo por ${brl(venda)} à vista — ${repassar ? 'repassando a taxa ao cliente' : 'você paga a taxa'}</p></div></div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>Forma</th><th class="num">Taxa</th><th class="num">Cliente paga</th><th class="num">Você recebe</th><th class="num">Lucro</th><th class="num">Margem</th></tr></thead>
+      <div class="card-head"><div><h3>Lucro em cada forma de pagamento</h3><p>Pagando ${brl(compra + extras)} e vendendo por ${brl(venda)} à vista — ${repassar ? 'cliente paga a taxa' : 'você paga a taxa'}</p></div></div>
+      <div class="table-wrap"><table class="erp-tabela sk-tabela">
+        <thead><tr><th>Forma</th><th class="num">Taxa</th><th class="num">Cliente paga</th><th class="num">Você recebe</th><th class="num">Lucro</th><th>Margem</th><th></th></tr></thead>
         <tbody>
-          ${[['pix', 1], ['dinheiro', 1], ['debito', 1], ...state.config.taxas.credito.map((_, i) => ['credito', i + 1])].map(([f, n]) => {
-            const r = simulacao(compra, extras, venda, f, n, repassar);
-            return `<tr>
-              <td><b>${f === 'credito' ? `Crédito ${n}x` : FORMAS[f].nome}</b></td>
+          ${formasTabela.map(({ f, n, r }) => {
+            const v = vereditoMargem(r.margem);
+            const atual = f === forma && n === parcelas;
+            return `<tr class="${atual ? 'sm-atual' : ''}">
+              <td><b>${f === 'credito' ? `Crédito ${n}x` : FORMAS[f].nome}</b>${atual ? ' <span class="sk-pill sk-gray">simulando</span>' : ''}</td>
               <td class="num">${pct(r.taxaPct)}</td>
               <td class="num">${brl(r.cobrado)}${f === 'credito' && n > 1 ? `<div class="cell-sub">${n}x ${brl(r.parcelaValor)}</div>` : ''}</td>
               <td class="num">${brl(r.liquido)}</td>
-              <td class="num ${r.lucro >= 0 ? 'pos' : 'neg'}"><b>${brl(r.lucro)}</b></td>
-              <td class="num ${r.lucro >= 0 ? 'pos' : 'neg'}">${pct(r.margem)}</td>
+              <td class="num ${r.lucro >= 0 ? 'pos' : 'neg'}"><b>${brl(r.lucro)}</b>${r.lucro === melhorLucro ? ' 🏆' : ''}</td>
+              <td><div class="sk-marg"><div class="sk-meter" style="width:80px"><i class="${r.margem < 0 ? 'neg' : ''}" style="width:${Math.max(0, Math.min(100, r.margem * 2.5))}%"></i></div>${pct(r.margem)}</div></td>
+              <td><span class="sk-pill sk-${v.cls}">${v.txt}</span></td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -2214,6 +2345,10 @@ document.addEventListener('click', e => {
     case 'nova-venda': return openModal('Nova venda', formVenda());
     case 'vender': return openModal('Nova venda', formVenda(id));
     case 'excluir-venda': return excluirVenda(id);
+    case 'sim-forma': ui.simForma = el.dataset.v; return rerender();
+    case 'sim-repassar': ui.simRepassar = el.dataset.v; return rerender();
+    case 'sim-meta': ui.simMeta = el.dataset.v; return rerender();
+    case 'sim-limpar': Object.assign(ui, { simCompra: '', simVenda: '', simExtras: '' }); return rerender();
     case 'sim-usar-preco': ui.simVenda = campoDinheiro(Number(el.dataset.v)); return rerender();
     case 'sim-cadastrar': {
       const extras = dinheiro(ui.simExtras);
@@ -2242,6 +2377,13 @@ document.addEventListener('click', e => {
       Object.assign(ui, { estoqueBusca: '', estoqueCondicao: '', estoqueMarca: '', estoqueOrigem: '' });
       return rerender();
     case 'estoque-csv': return exportarEstoqueCsv();
+    case 'filtro-boleto': ui.boletoFiltro = el.dataset.v; return rerender();
+    case 'boleto-pagar': {
+      const v = state.vendas.find(x => x.id === el.dataset.venda);
+      const b = v && v.boletos && v.boletos.find(x => x.n === Number(el.dataset.parcela));
+      return b && marcarBoletoPago(v.id, b.n, !b.pago);
+    }
+    case 'cobrar-boleto': return cobrarBoleto(el.dataset.venda, Number(el.dataset.parcela));
     case 'ver-parados':
       Object.assign(ui, { estoqueVisao: 'itens', estoqueFiltro: 'estoque', estoqueOrdem: 'dias', estoqueDir: 'desc' });
       return rerender();
