@@ -434,6 +434,13 @@ function route() {
   const key = location.hash.slice(1) || 'dashboard';
   const r = ROUTES[key] || ROUTES.dashboard;
   document.querySelectorAll('.sidebar nav a').forEach(a => a.classList.toggle('active', a.dataset.route === key));
+  // O grupo Financeiro abre sozinho quando a tela atual é uma das dele,
+  // e senão fica como o lojista deixou da última vez.
+  const grupo = $('#grupoFinanceiro');
+  const dentro = !!grupo.querySelector(`a[data-route="${key}"]`);
+  grupo.classList.toggle('tem-ativo', dentro);
+  if (dentro) grupo.open = true;
+  else if (localStorage.getItem('lojaFinanceiroAberto') !== null) grupo.open = localStorage.getItem('lojaFinanceiroAberto') === '1';
   $('#pageTitle').textContent = r.title;
   $('#brandName').textContent = state.config.loja || 'Wonner Loja';
   $('#sidebarFoot').innerHTML = usuario
@@ -2014,6 +2021,10 @@ function closeModal() { $('#modal').hidden = true; $('#modalBody').innerHTML = '
 document.addEventListener('click', e => {
   if (e.target.closest('[data-close]') || e.target.id === 'modal') return closeModal();
   if (e.target.closest('#menuBtn')) return $('#sidebar').classList.toggle('open');
+  if (e.target.closest('#grupoFinanceiro > summary')) {
+    // O <details> só troca de estado depois do clique: lê no próximo tique.
+    return setTimeout(() => localStorage.setItem('lojaFinanceiroAberto', $('#grupoFinanceiro').open ? '1' : '0'));
+  }
   const el = e.target.closest('[data-action]');
   if (!el || el.tagName === 'INPUT') return;
   if (el.dataset.action === 'sair') return sair();
