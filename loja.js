@@ -132,6 +132,7 @@ const nuvem = {
     const daLoja = v => v.cobrado != null || v.aparelhoId || v.pagamento;
     state = normalize({ config, aparelhos: aparelhos.map(migrarAparelho), vendas: vendas.filter(daLoja).map(migrarVenda), caixa });
     this.marcarEnviado();
+    if (migrarBoletosCaixa()) this.enviar();
   },
 
   marcarEnviado() {
@@ -296,6 +297,44 @@ function somaMeses(iso, meses) {
 // o recebimento, é o lojista quem confere e marca cada uma como paga.
 function gerarBoletos(dataVenda, parcelas, parcelaValor) {
   return Array.from({ length: parcelas }, (_, i) => ({ n: i + 1, vencimento: somaMeses(dataVenda, i + 1), valor: parcelaValor, pago: false }));
+}
+
+// Boleto não é dinheiro na conta: a parte em boleto da venda só entra no caixa
+// quando o lojista marca a parcela como recebida (um lançamento por parcela).
+const CAT_BOLETO = 'Boleto recebido';
+const totalBoletos = v => round2((v.boletos || []).reduce((t, b) => t + b.valor, 0));
+const refBoleto = v => 'boleto:' + v.id;
+
+function sincronizarBoletos(v) {
+  (v.boletos || []).forEach(b => {
+    const l = state.caixa.find(x => x.ref === refBoleto(v) && x.parcela === b.n);
+    if (!b.pago) { if (l) state.caixa = state.caixa.filter(x => x !== l); return; }
+    const dados = {
+      data: b.dataPagamento || todayISO(), tipo: 'entrada', categoria: CAT_BOLETO, valor: b.valor,
+      descricao: `Boleto ${b.n}/${v.boletos.length} — ${v.descricao}${v.cliente ? ' — ' + v.cliente : ''}`
+    };
+    if (l) Object.assign(l, dados);
+    else state.caixa.push({ id: uid(), ...dados, ref: refBoleto(v), parcela: b.n });
+  });
+}
+
+// Vendas lançadas antes desta regra puseram o boleto inteiro no caixa no dia da
+// venda. Tira essa parte da entrada da venda e lança as parcelas já pagas. Roda
+// uma vez por loja (marca na config).
+function migrarBoletosCaixa() {
+  if (state.config.boletoNoRecebimento) return false;
+  state.vendas.forEach(v => {
+    if (!totalBoletos(v)) return;
+    const l = state.caixa.find(x => x.ref === 'venda:' + v.id);
+    const antigo = round2(v.liquido - (v.troca ? v.troca.valor : 0) - (v.sinal || 0));
+    if (l && Math.abs(l.valor - antigo) < 0.02) {
+      const novo = round2(antigo - totalBoletos(v));
+      if (novo > 0.01) l.valor = novo; else state.caixa = state.caixa.filter(x => x !== l);
+    }
+    sincronizarBoletos(v);
+  });
+  state.config.boletoNoRecebimento = true;
+  return true;
 }
 
 function garantiaAte(v) {
@@ -1480,8 +1519,10 @@ function salvarVenda(form) {
   v.lucro = round2(v.liquido - a.custo - brindes);
   state.vendas.push(v);
   a.status = 'vendido';
-  if (c.liquido > 0) {
-    state.caixa.push({ id: uid(), data: v.data, tipo: 'entrada', categoria: 'Venda', descricao: 'Venda ' + v.descricao + (v.cliente ? ' — ' + v.cliente : ''), valor: c.liquido, ref: 'venda:' + v.id });
+  // A parte em boleto fica fora: entra parcela a parcela quando o cliente pagar.
+  const naHora = round2(c.liquido - totalBoletos(v));
+  if (naHora > 0.01) {
+    state.caixa.push({ id: uid(), data: v.data, tipo: 'entrada', categoria: 'Venda', descricao: 'Venda ' + v.descricao + (v.cliente ? ' — ' + v.cliente : ''), valor: naHora, ref: 'venda:' + v.id });
   }
   save(); closeModal(); rerender();
   toast(`Venda registrada! Lucro de ${brl(v.lucro)}.`);
@@ -1494,7 +1535,7 @@ function excluirVenda(id) {
   const usado = v.troca && state.aparelhos.find(x => x.id === v.troca.aparelhoId && x.status === 'estoque');
   const tirarUsado = usado && confirm(`Tirar do estoque também o aparelho que entrou na troca (${nomeAparelho(usado)})?`);
   state.vendas = state.vendas.filter(x => x.id !== id);
-  state.caixa = state.caixa.filter(x => x.ref !== 'venda:' + id);
+  state.caixa = state.caixa.filter(x => x.ref !== 'venda:' + id && x.ref !== 'boleto:' + id);
   if (tirarUsado) state.aparelhos = state.aparelhos.filter(x => x.id !== usado.id);
   const a = state.aparelhos.find(x => x.id === v.aparelhoId);
   if (a) a.status = 'estoque';
@@ -1658,17 +1699,16 @@ function situacaoCaixa() {
   const despesas = soma(state.caixa, l => l.tipo === 'saida' && (l.categoria === 'Despesa' || l.categoria === 'Insumos') ? l.valor : 0);
   const sacado = soma(state.caixa, l => l.tipo === 'saida' && l.categoria === CAT_SAQUE ? l.valor : 0);
   const lucroASacar = round2(lucroVendas - despesas - sacado);
-  const livre = round2(saldo - boletos - sinais);
+  const livre = round2(saldo - sinais);
   const disponivel = round2(Math.max(0, Math.min(lucroASacar, livre)));
   return { saldo, boletos, sinais, estoque, lucroVendas, despesas, sacado, lucroASacar, livre, disponivel };
 }
 
 function cardSituacaoCaixa() {
   const s = situacaoCaixa();
-  // Barra do saldo: quanto é livre, quanto é boleto a receber e quanto é sinal de cliente.
+  // Barra do saldo: quanto é livre e quanto é sinal de cliente (boleto só entra no caixa quando cai).
   const partes = [
     { nome: 'Dinheiro livre', valor: Math.max(0, s.livre), cor: 'var(--green)' },
-    { nome: 'Boletos a receber', valor: s.boletos, cor: 'var(--amber)' },
     { nome: 'Sinais de clientes', valor: s.sinais, cor: 'var(--blue)' }
   ].filter(p => p.valor > 0);
   const totalBarra = partes.reduce((t, p) => t + p.valor, 0) || 1;
@@ -1793,14 +1833,15 @@ function cartaoAReceber() {
 
 // Quanto da venda entra no caixa: o que foi pago em dinheiro de verdade
 // (sem o aparelho da troca e sem o sinal, que já entrou na compra).
-const valorEsperadoVenda = v => round2(v.liquido - (v.troca ? v.troca.valor : 0) - (v.sinal || 0));
+const valorEsperadoVenda = v => round2(v.liquido - (v.troca ? v.troca.valor : 0) - (v.sinal || 0) - totalBoletos(v));
 const valorEsperadoCompra = a => round2(a.custo - (a.custoManutencao || 0));
 
 function problemasCaixa() {
   const lista = [];
   const add = (grav, tipo, titulo, detalhe, valor, id, corrige = true) => lista.push({ grav, tipo, titulo, detalhe, valor, id, corrige });
   const porRef = {};
-  state.caixa.forEach(l => { if (l.ref) (porRef[l.ref] = porRef[l.ref] || []).push(l); });
+  // Boleto tem um lançamento por parcela com a mesma ref: a parcela entra na chave.
+  state.caixa.forEach(l => { if (l.ref) { const k = l.parcela ? l.ref + '#' + l.parcela : l.ref; (porRef[k] = porRef[k] || []).push(l); } });
   const vendas = new Set(state.vendas.map(v => v.id));
   const aparelhos = new Set(state.aparelhos.map(a => a.id));
 
@@ -1808,7 +1849,7 @@ function problemasCaixa() {
   state.caixa.forEach(l => {
     if (!l.ref) return;
     const [tipo, id] = [l.ref.split(':')[0], l.ref.replace(/^[^:]+:/, '')];
-    const existe = tipo === 'venda' ? vendas.has(id) : aparelhos.has(id);
+    const existe = tipo === 'venda' || tipo === 'boleto' ? vendas.has(id) : aparelhos.has(id);
     if (!existe) add('erro', 'orfao', `Lançamento sem dono: ${l.descricao || l.categoria}`, `${fmtDate(l.data)} · ${l.tipo === 'entrada' ? '+' : '−'}${brl(l.valor)} — a ${tipo === 'venda' ? 'venda' : 'compra'} foi apagada, mas o dinheiro continuou no caixa.`, l.tipo === 'entrada' ? -l.valor : l.valor, l.id);
   });
   // Mesmo registro lançado duas vezes.
@@ -1877,7 +1918,8 @@ function conferencia() {
   const saldo = round2(saldoCaixa());
   const boletos = round2(state.vendas.reduce((s, v) => s + (v.boletos || []).reduce((t, b) => t + (b.pago ? 0 : b.valor), 0), 0));
   const cartao = cartaoAReceber();
-  const esperado = round2(saldo - boletos - cartao);
+  // Boleto não pago já não está no saldo (só entra quando cai); só o cartão falta descontar.
+  const esperado = round2(saldo - cartao);
   const informou = ui.cfoBanco !== '' || ui.cfoGaveta !== '';
   const real = round2(dinheiro(ui.cfoBanco) + dinheiro(ui.cfoGaveta));
   return { saldo, boletos, cartao, esperado, informou, real, diferenca: round2(real - esperado) };
@@ -1988,7 +2030,7 @@ function renderCFO() {
 
     <div class="sk-stats">
       ${stat('🧾', 'blue', 'Saldo no sistema', brl(c.saldo), 'o que a aba Caixa mostra')}
-      ${stat('⏳', 'amber', 'Ainda vai cair', brl(round2(c.boletos + c.cartao)), `${brl(c.boletos)} boleto · ${brl(c.cartao)} cartão`)}
+      ${stat('⏳', 'amber', 'Cartão a cair', brl(c.cartao), c.boletos ? `+ ${brl(c.boletos)} em boletos, fora do caixa até cair` : 'crédito que a maquininha ainda não depositou')}
       ${stat('🎯', 'green', 'Deveria ter', brl(c.esperado), 'no banco + gaveta hoje')}
       ${stat(bateu ? '✅' : c.informou ? '⚖️' : '❔', bateu ? 'green' : c.informou ? 'red' : 'blue', 'Diferença', c.informou ? `<span class="${bateu ? 'pos' : 'neg'}">${c.diferenca > 0 ? '+' : ''}${brl(c.diferenca)}</span>` : '—', c.informou ? (bateu ? 'bateu com o banco' : c.diferenca > 0 ? 'sobrando no banco' : 'faltando no banco') : 'digite o saldo do banco')}
       ${stat('🧹', probs.length ? 'red' : 'green', 'Pontos a arrumar', String(probs.length), impacto ? `mexem ${brl(Math.abs(impacto))} no saldo` : 'lançamentos em ordem')}
@@ -2016,7 +2058,6 @@ function renderCFO() {
         </div>
         <div class="cfo-cascata">
           ${barra('Saldo no sistema', c.saldo, 'base')}
-          ${barra('Boletos não pagos', c.boletos, 'menos', '−')}
           ${barra('Cartão não depositado', c.cartao, 'menos', '−')}
           ${barra('Deveria ter', c.esperado, 'meta', '=')}
           ${c.informou ? barra('Você tem de verdade', c.real, bateu ? 'real ok' : 'real ruim') : ''}
@@ -2290,8 +2331,9 @@ function marcarBoletoPago(vendaId, n, pago) {
   // Ao marcar como recebido sem data, assume hoje; ao desfazer, limpa a data.
   if (pago && !b.dataPagamento) b.dataPagamento = todayISO();
   if (!pago) b.dataPagamento = null;
+  sincronizarBoletos(v);
   save(); rerender();
-  toast(pago ? `Parcela ${b.n}/${v.boletos.length} de ${v.cliente || 'cliente'} marcada como paga.` : 'Pagamento desfeito.');
+  toast(pago ? `Parcela ${b.n}/${v.boletos.length} recebida: +${brl(b.valor)} no caixa.` : 'Pagamento desfeito: a parcela saiu do caixa.');
 }
 
 function definirDataBoleto(vendaId, n, data) {
@@ -2299,6 +2341,7 @@ function definirDataBoleto(vendaId, n, data) {
   const b = v && v.boletos && v.boletos.find(x => x.n === n);
   if (!b) return;
   b.dataPagamento = data || null;
+  sincronizarBoletos(v);
   save(); rerender();
 }
 
@@ -2613,6 +2656,7 @@ function importar(file) {
       if (!Array.isArray(s.aparelhos) || !Array.isArray(s.vendas) || !Array.isArray(s.caixa)) throw new Error();
       if (!confirm('Restaurar este backup? Os dados atuais serão substituídos.')) return;
       state = normalize(reidentificar(s));
+      migrarBoletosCaixa();
       save(); rerender(); toast('Backup restaurado.');
     } catch { toast('Arquivo de backup inválido.'); }
   };
