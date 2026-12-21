@@ -1702,15 +1702,33 @@ function situacaoCaixa() {
   const lucroVendas = soma(state.vendas, v => v.lucro);
   const despesas = soma(state.caixa, l => l.tipo === 'saida' && (l.categoria === 'Despesa' || l.categoria === 'Insumos') ? l.valor : 0);
   const sacado = soma(state.caixa, l => l.tipo === 'saida' && l.categoria === CAT_SAQUE ? l.valor : 0);
-  const lucroTotal = round2(lucroVendas - despesas);
+  // Caixa de verdade: o saldo do banco digitado na conferência (ou a última
+  // conferência salva sem ajuste). Dinheiro que sumiu sem lançamento — e os
+  // ajustes de conferência já lançados — saem do lucro: não dá para sacar o que não existe.
+  const real = caixaReal();
+  const ajustes = soma(state.caixa, l => l.categoria === CAT_AJUSTE ? (l.tipo === 'saida' ? l.valor : -l.valor) : 0);
+  const semLancamento = round2(ajustes - real.diferenca);
+  const lucroContabil = round2(lucroVendas - despesas);
+  const lucroTotal = round2(lucroContabil - semLancamento);
   const pctReinv = pctReinveste();
   const reinvestir = round2(Math.max(0, lucroTotal) * pctReinv / 100);
   const parteDono = round2(lucroTotal - reinvestir);
   const lucroASacar = round2(parteDono - sacado);
   const semReinvestir = round2(lucroTotal - sacado);
   const livre = round2(saldo - sinais);
-  const disponivel = round2(Math.max(0, Math.min(lucroASacar, livre)));
-  return { saldo, boletos, sinais, estoque, lucroVendas, despesas, sacado, lucroTotal, pctReinv, reinvestir, parteDono, lucroASacar, semReinvestir, livre, disponivel };
+  const livreReal = round2(real.valor - sinais);
+  const disponivel = round2(Math.max(0, Math.min(lucroASacar, livreReal)));
+  return { saldo, boletos, sinais, estoque, lucroVendas, despesas, sacado, lucroContabil, semLancamento, lucroTotal, pctReinv, reinvestir, parteDono, lucroASacar, semReinvestir, livre, livreReal, real, cartao: cartaoAReceber(), disponivel };
+}
+
+// Quanto tem de fato no banco + gaveta, e de onde veio esse número.
+function caixaReal() {
+  const esperado = round2(saldoCaixa() - cartaoAReceber());
+  const c = conferencia();
+  if (c.informou) return { valor: c.real, diferenca: c.diferenca, fonte: 'digitado' };
+  const ult = (state.config.conciliacoes || []).at(-1);
+  if (ult && !ult.ajustado && Math.abs(ult.diferenca) > 1) return { valor: round2(esperado + ult.diferenca), diferenca: round2(ult.diferenca), fonte: 'conferencia', data: ult.data };
+  return { valor: esperado, diferenca: 0, fonte: ult ? 'conferencia-ok' : 'sistema', data: ult?.data };
 }
 
 function cardSituacaoCaixa() {
@@ -1754,6 +1772,7 @@ function cardSituacaoCaixa() {
       <div class="cx-fluxo">
         ${passo('Lucro das vendas', brl(s.lucroVendas), s.lucroVendas >= 0 ? 'pos' : 'neg')}
         ${passo('Despesas e insumos', brl(s.despesas), 'neg', '−')}
+        ${Math.abs(s.semLancamento) > 0.01 ? passo('Sumiu sem lançamento', brl(s.semLancamento), 'neg', '−') : ''}
         ${passo(`Fica na loja (${s.pctReinv}%)`, brl(s.reinvestir), '', '−')}
         ${passo('Já sacado', brl(s.sacado), '', '−')}
         ${passo('Lucro a sacar', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg', '=')}
@@ -1770,7 +1789,7 @@ function formSaque() {
     <div class="summary" style="margin-bottom:14px">
       <div><span>Sua parte do lucro (${100 - s.pctReinv}%) ainda não sacada</span><b>${brl(s.lucroASacar)}</b></div>
       <div><span>Fica na loja para reinvestir (${s.pctReinv}%)</span><b>${brl(s.reinvestir)}</b></div>
-      <div><span>Dinheiro livre no caixa</span><b>${brl(s.livre)}</b></div>
+      <div><span>Dinheiro livre no caixa</span><b>${brl(s.livreReal)}</b></div>
       <div class="total"><span>Pode sacar agora</span><span class="pos">${brl(s.disponivel)}</span></div>
     </div>
     <div class="form-grid">
@@ -1965,6 +1984,37 @@ function parecerCFO(probs) {
 }
 
 // Quanto o dono pode sacar, deixando sempre uma parte do lucro na loja.
+// Antes de liberar o saque: o que a loja tem hoje e como fica depois de sacar.
+function checagemSaque(s) {
+  const estoqueQtd = emEstoque().length;
+  const receber = round2(s.boletos + s.cartao);
+  const caixa = s.livreReal;
+  const total = round2(caixa + s.estoque + receber);
+  const depois = round2(caixa - s.disponivel);
+  // Custo médio dos últimos aparelhos comprados: referência de quanto precisa para repor o estoque.
+  const ultimos = [...state.aparelhos].sort((a, b) => (b.dataCompra || '').localeCompare(a.dataCompra || '')).slice(0, 5);
+  const custoMedio = ultimos.length ? round2(ultimos.reduce((t, a) => t + a.custo, 0) / ultimos.length) : 0;
+  const FONTE = {
+    digitado: 'saldo que você digitou na conferência',
+    conferencia: `pela conferência de ${fmtDate(s.real.data || todayISO())}`,
+    'conferencia-ok': `sistema, conferido em ${fmtDate(s.real.data || todayISO())}`,
+    sistema: 'pelo sistema — ainda não conferido com o banco'
+  };
+  const item = (ic, rot, val, sub) => `<div class="cfo-chk-item"><span>${ic}</span><div><small>${rot}</small><b>${brl(val)}</b><em>${sub}</em></div></div>`;
+  return `<div class="cfo-chk">
+    <div class="cfo-chk-head"><b>🔎 Dá mesmo para tirar?</b><span>atualiza sozinho a cada venda, compra ou lançamento</span></div>
+    <div class="cfo-chk-grade">
+      ${item('🏦', 'Caixa livre', caixa, FONTE[s.real.fonte] + (s.sinais ? ` · sem ${brl(s.sinais)} de sinais` : ''))}
+      ${item('📦', 'Estoque a custo', s.estoque, `${estoqueQtd} aparelho(s)`)}
+      ${item('⏳', 'A receber', receber, 'boletos e cartão que ainda não caíram')}
+      ${item('🏪', 'A loja vale', total, 'caixa + estoque + a receber')}
+    </div>
+    ${Math.abs(s.semLancamento) > 0.01 ? `<p class="cfo-chk-aviso ruim">⚠️ ${brl(Math.abs(s.semLancamento))} ${s.semLancamento > 0 ? 'saíram do caixa sem lançamento' : 'entraram no caixa sem lançamento'}. ${s.semLancamento > 0 ? 'Tirei esse valor do lucro' : 'Somei esse valor ao lucro'}: o saque considera o dinheiro que existe de verdade.</p>` : ''}
+    ${s.real.fonte === 'sistema' || s.real.fonte === 'conferencia' ? `<p class="cfo-chk-aviso">💡 ${s.real.fonte === 'sistema' ? 'Esse caixa é o do sistema.' : 'Usei a última conferência.'} Para ter certeza, <a href="#cfo-conferir" data-action="cfo-ir-conferir">digite o saldo do banco de hoje</a> — o valor do saque se recalcula na hora.</p>` : ''}
+    ${s.disponivel > 0 ? `<div class="cfo-chk-depois">Depois de sacar ${brl(s.disponivel)}, a loja fica com <b>${brl(depois)}</b> no caixa e <b>${brl(s.estoque)}</b> em aparelhos.${custoMedio ? (depois >= custoMedio ? ` <span class="pos">Ainda dá para comprar um aparelho (custo médio ${brl(custoMedio)}).</span>` : ` <span class="neg">Fica abaixo do custo médio de um aparelho (${brl(custoMedio)}): talvez seja melhor sacar menos.</span>`) : ''}</div>` : ''}
+  </div>`;
+}
+
 function cardSaqueCFO() {
   const s = situacaoCaixa();
   const preso = round2(Math.max(0, s.lucroASacar - s.disponivel));
@@ -1972,7 +2022,7 @@ function cardSaqueCFO() {
   const passo = (rot, val, cls = '', op = '') => `<div class="cx-passo">${op ? `<span class="cx-op">${op}</span>` : ''}<div><div class="cx-rot">${rot}</div><div class="cx-val ${cls}">${val}</div></div></div>`;
   const fala = s.lucroTotal <= 0 ? 'A loja ainda não tem lucro acumulado. Por enquanto, não saque: todo dinheiro precisa girar.'
     : s.lucroASacar < -0.01 ? `Você já sacou ${brl(-s.lucroASacar)} além da sua parte. Espere novas vendas antes do próximo saque.`
-    : s.disponivel <= 0 ? 'Sua parte do lucro está toda em estoque ou boleto. Assim que vender, o saque libera.'
+    : s.disponivel <= 0 ? 'Sua parte do lucro está toda em estoque ou a receber, não no caixa. Assim que vender, o saque libera.'
     : `Pode sacar ${brl(s.disponivel)} sem mexer nos ${brl(s.reinvestir)} que ficam na loja para comprar aparelhos.`;
   return `<section class="card cfo-saque">
     <div class="card-head"><div><h3>💸 Quanto posso sacar</h3><p>${100 - s.pctReinv}% do lucro é seu, ${s.pctReinv}% fica na loja para crescer</p></div></div>
@@ -1991,12 +2041,13 @@ function cardSaqueCFO() {
       </div>
     </div>
     <div class="cx-fluxo cfo-saque-fluxo">
-      ${passo('Lucro da loja', brl(s.lucroTotal), s.lucroTotal >= 0 ? 'pos' : 'neg')}
+      ${Math.abs(s.semLancamento) > 0.01 ? passo('Lucro das vendas − despesas', brl(s.lucroContabil), 'pos') + passo('Sumiu sem lançamento', brl(s.semLancamento), 'neg', '−') : passo('Lucro da loja', brl(s.lucroTotal), s.lucroTotal >= 0 ? 'pos' : 'neg')}
       ${passo(`Fica na loja (${s.pctReinv}%)`, brl(s.reinvestir), '', '−')}
       ${passo('Já sacado', brl(s.sacado), '', '−')}
       ${passo('Sua parte livre', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg', '=')}
     </div>
     <div class="cx-progresso" title="quanto da sua parte você já sacou"><i style="width:${usado}%"></i></div>
+    ${checagemSaque(s)}
     ${preso ? `<p class="hint cx-aviso">ℹ️ ${brl(preso)} da sua parte ainda não virou dinheiro: está em aparelhos no estoque ou em boletos a receber. Libera quando vender ou o boleto cair.</p>` : ''}
   </section>`;
 }
