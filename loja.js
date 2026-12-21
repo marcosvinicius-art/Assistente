@@ -1885,30 +1885,8 @@ function problemasCaixa() {
   const hoje = todayISO();
   state.caixa.filter(l => l.data > hoje).forEach(l => add('aviso', 'futuro', `Lançamento com data no futuro: ${l.descricao || l.categoria}`, `Marcado para ${fmtDate(l.data)} (${brl(l.valor)}). Já entra no saldo de hoje — confira a data.`, 0, l.id, false));
 
-  // Caixa negativo = falta lançar dinheiro que entrou (normalmente o caixa inicial).
-  // Olha o saldo no FIM de cada dia: dentro do mesmo dia a ordem dos lançamentos
-  // não importa (comprar de manhã com o dinheiro da venda da tarde é normal).
-  const neg = caixaNegativo();
-  if (neg) add('erro', 'negativo', `O caixa fechou o dia ${fmtDate(neg.dia)} negativo`, `Somando tudo o que foi lançado até o fim desse dia, o sistema chega a ${brl(neg.minimo)}. Na vida real não dá para gastar dinheiro que não existe: faltou lançar ${brl(neg.falta)} que entrou até esse dia.`, 0, null, false);
-  if (neg) lista[lista.length - 1].neg = neg;
-
   const ordem = { erro: 0, aviso: 1, info: 2 };
   return lista.sort((a, b) => ordem[a.grav] - ordem[b.grav]);
-}
-
-function caixaNegativo() {
-  const porDia = {};
-  state.caixa.forEach(l => { (porDia[l.data] = porDia[l.data] || []).push(l); });
-  const dias = Object.keys(porDia).sort();
-  let saldo = 0, pior = null;
-  dias.forEach(d => {
-    const antes = saldo;
-    porDia[d].forEach(l => { saldo += l.tipo === 'entrada' ? l.valor : -l.valor; });
-    saldo = round2(saldo);
-    if (saldo < -0.01 && (!pior || saldo < pior.minimo)) pior = { dia: d, minimo: saldo, antes: round2(antes), linhas: porDia[d] };
-  });
-  if (!pior) return null;
-  return { ...pior, falta: round2(-pior.minimo), primeiroDia: dias[0] };
 }
 
 function corrigirProblema(p) {
@@ -2140,7 +2118,6 @@ function renderCFO() {
           <div class="cfo-prob-txt">
             <div class="cfo-prob-top"><b>${esc(x.titulo)}</b>${x.valor ? `<span class="cfo-impacto ${x.valor > 0 ? 'pos' : 'neg'}">${x.valor > 0 ? '+' : '−'}${brl(Math.abs(x.valor))}</span>` : ''}</div>
             <p>${esc(x.detalhe)}</p>
-            ${x.neg ? extratoNegativo(x.neg) : ''}
           </div>
           ${x.corrige ? `<button class="btn sm ${x.grav === 'erro' ? 'primary' : ''}" data-action="cfo-corrigir" data-i="${x.i}">${BOTAO[x.tipo]}</button>` : ''}
         </div>`).join('')}</div>` : '<div class="sk-vazio"><div>👌</div><b>Nada neste filtro</b><p>Troque o filtro para ver os outros pontos.</p></div>'}
@@ -2167,24 +2144,6 @@ function renderCFO() {
         </table></div>
       </div>
     </div>` : ''}`;
-}
-
-// Mini extrato do dia em que o caixa ficou negativo, para o lojista achar o furo.
-function extratoNegativo(n) {
-  let saldo = n.antes;
-  return `<div class="cfo-extrato">
-    <div class="cfo-ext-lin cfo-ext-base"><span>Saldo no começo de ${fmtDate(n.dia)}</span><b class="${n.antes < 0 ? 'neg' : ''}">${brl(n.antes)}</b></div>
-    ${n.linhas.map(l => {
-      saldo = round2(saldo + (l.tipo === 'entrada' ? l.valor : -l.valor));
-      return `<div class="cfo-ext-lin"><span>${esc(l.descricao || l.categoria)}<small>${esc(l.categoria)}</small></span><em class="${l.tipo === 'entrada' ? 'pos' : 'neg'}">${l.tipo === 'entrada' ? '+' : '−'}${brl(l.valor)}</em></div>`;
-    }).join('')}
-    <div class="cfo-ext-lin cfo-ext-fim"><span>Saldo no fim do dia</span><b class="neg">${brl(n.minimo)}</b></div>
-    <p class="cfo-ext-dica">💡 Pergunte: <b>de onde veio o dinheiro dessas saídas?</b> Se era dinheiro que você já tinha quando começou a usar o sistema, lance o <b>caixa inicial</b>. Se veio de uma venda ou de um sinal, confira a data dessa entrada — ela precisa ser deste dia ou antes.</p>
-    <div class="cfo-ext-acoes">
-      <button class="btn sm primary" data-action="cfo-caixa-inicial">+ Lançar caixa inicial</button>
-      <button class="btn sm" data-action="cfo-ver-dia" data-v="${n.dia}">Ver ${fmtDate(n.dia).slice(0, 5)} na aba Caixa</button>
-    </div>
-  </div>`;
 }
 
 function salvarConferencia(ajustado = false) {
@@ -2998,15 +2957,6 @@ document.addEventListener('click', e => {
       Object.assign(ui, { estoqueBusca: '', estoqueCondicao: '', estoqueMarca: '', estoqueOrigem: '' });
       return rerender();
     case 'estoque-csv': return exportarEstoqueCsv();
-    case 'cfo-caixa-inicial': {
-      const n = caixaNegativo();
-      if (!n) return;
-      return openModal('Lançar caixa inicial', formLancamento({
-        data: n.primeiroDia, valor: n.falta, descricao: 'Caixa inicial',
-        dica: `Data do seu primeiro lançamento (${fmtDate(n.primeiroDia)}). ${brl(n.falta)} é o mínimo que falta para o caixa não ficar negativo — se você começou com mais dinheiro na conta, coloque o valor real.`
-      }));
-    }
-    case 'cfo-ver-dia': ui.mes = monthOf(el.dataset.v); location.hash = '#caixa'; return;
     case 'cfo-resumo': return openModal('📋 Resumo do CFO', htmlResumo(monthOf(todayISO())));
     case 'resumo-copiar': return navigator.clipboard.writeText(textoResumo(el.dataset.v)).then(() => toast('Resumo copiado.'), () => toast('Não deu para copiar.'));
     case 'resumo-whats': return window.open('https://wa.me/?text=' + encodeURIComponent(textoResumo(el.dataset.v)), '_blank', 'noopener');
