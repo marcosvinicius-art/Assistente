@@ -1177,7 +1177,9 @@ function salvarBrinde(form) {
   const f = Object.fromEntries(new FormData(form));
   const valor = dinheiro(f.valor);
   if (!(valor > 0)) return toast('Digite um valor maior que zero.');
-  state.caixa.push({ id: uid(), data: f.data, tipo: 'saida', categoria: 'Brindes', descricao: f.descricao.trim() || 'Compra de brindes', valor });
+  const tipos = new FormData(form).getAll('tipo');
+  const descricao = [tipos.join(', '), f.descricao.trim()].filter(Boolean).join(' — ') || 'Compra de brindes';
+  state.caixa.push({ id: uid(), data: f.data, tipo: 'saida', categoria: 'Brindes', descricao, valor });
   save(); closeModal(); rerender(); toast('Compra de brindes registrada.');
 }
 
@@ -2015,6 +2017,7 @@ function renderCFO() {
         <p>Eu confiro o caixa com o banco, acho o que está errado e digo o que fazer.</p>
         <div class="cfo-hero-acoes">
           ${corrigiveis.length ? `<button class="btn primary" data-action="cfo-corrigir-tudo">✨ Corrigir ${corrigiveis.length} automaticamente</button>` : ''}
+          <button class="btn" data-action="cfo-resumo">📋 Pedir resumo do mês</button>
           <a class="btn" href="#cfo-conferir" data-action="cfo-ir-conferir">🏦 Conferir com o banco</a>
         </div>
       </div>
@@ -2142,6 +2145,181 @@ function salvarConferencia(ajustado = false) {
   // Uma conferência por dia: refazer no mesmo dia substitui.
   if (lista.length && lista.at(-1).data === reg.data) lista[lista.length - 1] = reg; else lista.push(reg);
   state.config.conciliacoes = lista.slice(-24);
+}
+
+/* ---------- Resumo do CFO ---------- */
+// Relatório do mês sob demanda: lucro, para onde foi o dinheiro (separando
+// capinha, película, frete...), caixa, a receber, estoque e conselhos.
+// Os gastos são agrupados pelo texto do lançamento, porque é ali que o lojista
+// escreve o que comprou.
+const GRUPOS_GASTO = [
+  ['📱', 'Capinhas', /capinh|\bcapas?\b|\bcase\b/],
+  ['🛡️', 'Películas', /pelicul/],
+  ['🔌', 'Cabos e carregadores', /\bcabos?\b|carregador|\bfontes?\b|\bfones?\b/],
+  ['🚚', 'Frete e entregas', /frete|motoboy|correio|entrega|envio|\buber\b|\b99\b/],
+  ['🛍️', 'Embalagens', /sacola|embalag|adesivo|caixinha|etiqueta/],
+  ['🔧', 'Manutenção', /manuten|conserto|reparo/],
+  ['🏠', 'Aluguel e contas', /aluguel|\bluz\b|energia|internet|\bagua\b|condominio|telefone/],
+  ['📣', 'Anúncios', /anunc|impulsion|trafego/]
+];
+const semAcentoLower = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const nomeMes = ym => { const [y, m] = ym.split('-').map(Number); const t = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); return t.charAt(0).toUpperCase() + t.slice(1); };
+const mesAntes = ym => somaMeses(ym + '-01', -1).slice(0, 7);
+
+function gastosDoMes(ym) {
+  const grupos = {};
+  state.caixa.filter(l => l.tipo === 'saida' && monthOf(l.data) === ym && l.categoria !== 'Compra de aparelho' && l.categoria !== CAT_SAQUE).forEach(l => {
+    const txt = semAcentoLower(l.descricao + ' ' + l.categoria);
+    const g = GRUPOS_GASTO.find(([, , re]) => re.test(txt));
+    const [ic, nome] = g ? g : l.categoria === CAT_AJUSTE ? ['⚖️', 'Ajuste de conferência'] : l.categoria === 'Brindes' ? ['🎁', 'Brindes (outros)'] : ['📦', l.categoria === 'Insumos' ? 'Outros insumos' : 'Outras despesas'];
+    const k = grupos[nome] || (grupos[nome] = { ic, nome, total: 0, itens: [] });
+    k.total = round2(k.total + l.valor); k.itens.push(l);
+  });
+  return Object.values(grupos).sort((a, b) => b.total - a.total);
+}
+
+function dadosResumo(ym) {
+  const r = resumoMes(ym), ra = resumoMes(mesAntes(ym));
+  const gastos = gastosDoMes(ym);
+  const totalGastos = round2(gastos.reduce((t, g) => t + g.total, 0));
+  const inicio = round2(state.caixa.filter(l => l.data < ym + '-01').reduce((s, l) => s + (l.tipo === 'entrada' ? l.valor : -l.valor), 0));
+  const doMes = state.caixa.filter(l => monthOf(l.data) === ym);
+  const ent = round2(doMes.filter(l => l.tipo === 'entrada').reduce((s, l) => s + l.valor, 0));
+  const sai = round2(doMes.filter(l => l.tipo === 'saida').reduce((s, l) => s + l.valor, 0));
+  const sacado = round2(doMes.filter(l => l.tipo === 'saida' && l.categoria === CAT_SAQUE).reduce((s, l) => s + l.valor, 0));
+  const hoje = todayISO();
+  const abertos = parcelasBoleto().filter(x => !x.b.pago);
+  const atrasados = abertos.filter(x => x.b.vencimento < hoje);
+  const proximo = abertos.filter(x => x.b.vencimento >= hoje).sort((a, b) => a.b.vencimento.localeCompare(b.b.vencimento))[0];
+  const ordenadas = [...r.vendas].sort((a, b) => b.lucro - a.lucro);
+  const parados = emEstoque().filter(a => daysBetween(a.dataCompra) > (state.config.diasAlerta || 30));
+  const margem = r.fat ? (r.lucro / r.fat) * 100 : 0;
+  return {
+    ym, r, ra, gastos, totalGastos, margem, inicio, ent, sai, fim: round2(inicio + ent - sai), sacado,
+    aReceber: round2(abertos.reduce((t, x) => t + x.b.valor, 0)), qtdAbertos: abertos.length,
+    atrasado: round2(atrasados.reduce((t, x) => t + x.b.valor, 0)), proximo, cartao: cartaoAReceber(),
+    melhor: ordenadas[0], pior: ordenadas.length > 1 ? ordenadas.at(-1) : null, prejuizo: r.vendas.filter(v => v.lucro < 0),
+    estoque: emEstoque(), parados, atual: ym === monthOf(hoje)
+  };
+}
+
+function conselhosResumo(d) {
+  const c = [];
+  const acessorios = d.gastos.filter(g => /Capinhas|Películas|Cabos|Embalagens|Brindes|insumos/.test(g.nome)).reduce((t, g) => t + g.total, 0);
+  if (d.prejuizo.length) c.push(['🚨', `${d.prejuizo.length} venda(s) com prejuízo (${d.prejuizo.map(v => v.descricao).join(', ')}). Antes de comprar, use o Simular margem.`]);
+  if (d.r.vendas.length && d.margem < 10) c.push(['📉', `Margem do mês baixa: ${pct(d.margem)}. Mire em pelo menos 15% para sobrar dinheiro depois dos gastos.`]);
+  if (d.r.lucro > 0 && acessorios / d.r.lucro > 0.2) c.push(['🛍️', `Acessórios e insumos comeram ${pct((acessorios / d.r.lucro) * 100)} do lucro das vendas. Compre em maior quantidade ou cobre à parte.`]);
+  if (d.r.vendas.length && !d.totalGastos) c.push(['📝', 'Nenhum gasto lançado neste mês. Se comprou capinha, película, cabo ou pagou frete, lance em Insumos para o lucro ser o real.']);
+  if (d.atrasado) c.push(['⏰', `${brl(d.atrasado)} em boletos atrasados. Cobre pelo WhatsApp na aba Boletos.`]);
+  if (d.parados.length) c.push(['🐢', `${d.parados.length} aparelho(s) parado(s) há mais de ${state.config.diasAlerta || 30} dias (${brl(d.parados.reduce((t, a) => t + a.custo, 0))}). Baixe o preço ou anuncie em mais canais.`]);
+  if (!c.length) c.push(['✅', 'Mês saudável: margem boa, sem prejuízo e sem boleto atrasado. Continue lançando os gastos para o número ficar certo.']);
+  return c;
+}
+
+function frasePrincipal(d) {
+  const ll = d.r.lucroLiquido, la = d.ra.lucroLiquido;
+  if (!d.r.vendas.length && !d.totalGastos) return `Nenhuma venda nem gasto em ${nomeMes(d.ym)} até agora.`;
+  const comp = la ? ` — ${ll >= la ? 'acima' : 'abaixo'} de ${nomeMes(mesAntes(d.ym)).split(' de ')[0].toLowerCase()} em ${brl(Math.abs(ll - la))}` : '';
+  return ll >= 0 ? `Você lucrou ${brl(ll)} líquido${comp}.` : `O mês está no prejuízo: ${brl(ll)}${comp}.`;
+}
+
+function htmlResumo(ym) {
+  const d = dadosResumo(ym);
+  const meses = [];
+  const primeiro = [...state.vendas.map(v => v.data), ...state.caixa.map(l => l.data)].sort()[0] || todayISO();
+  for (let m = monthOf(todayISO()); m >= monthOf(primeiro) && meses.length < 24; m = mesAntes(m)) meses.push(m);
+  if (!meses.includes(ym)) meses.unshift(ym);
+  const lin = (rot, val, cls = '') => `<div class="rs-lin ${cls}"><span>${rot}</span><b>${val}</b></div>`;
+  const varLucro = d.ra.lucroLiquido ? d.r.lucroLiquido - d.ra.lucroLiquido : null;
+  return `<div class="rs">
+    <div class="rs-topo">
+      <select data-action="resumo-mes">${meses.map(m => `<option value="${m}" ${m === ym ? 'selected' : ''}>${nomeMes(m)}</option>`).join('')}</select>
+      <span class="rs-data">Gerado em ${fmtDate(todayISO())}</span>
+    </div>
+    <div class="rs-hero ${d.r.lucroLiquido >= 0 ? 'ok' : 'ruim'}">
+      <span>🧑‍💼</span>
+      <div><div class="rs-rot">Lucro líquido de ${nomeMes(ym).toLowerCase()}</div>
+        <div class="rs-grande">${brl(d.r.lucroLiquido)}</div>
+        <p>${frasePrincipal(d)}</p></div>
+      ${varLucro != null ? `<em class="${varLucro >= 0 ? 'pos' : 'neg'}">${varLucro >= 0 ? '▲' : '▼'} ${brl(Math.abs(varLucro))}</em>` : ''}
+    </div>
+    <div class="rs-kpis">
+      <div><span>Faturamento</span><b>${brl(d.r.fat)}</b></div>
+      <div><span>Vendas</span><b>${d.r.vendas.length}</b><small>ticket ${brl(d.r.vendas.length ? d.r.fat / d.r.vendas.length : 0)}</small></div>
+      <div><span>Margem</span><b class="${d.margem >= 15 ? 'pos' : d.margem < 10 ? 'neg' : ''}">${pct(d.margem)}</b></div>
+      <div><span>Gastos</span><b class="neg">${brl(d.totalGastos)}</b></div>
+    </div>
+
+    <h4>💰 De onde veio o lucro</h4>
+    <div class="rs-bloco">
+      ${lin(`Lucro das vendas (${d.r.vendas.length})`, brl(d.r.lucro), d.r.lucro >= 0 ? 'pos' : 'neg')}
+      ${lin('Despesas e insumos', '−' + brl(d.r.despesas), 'neg')}
+      ${lin('Lucro líquido', brl(d.r.lucroLiquido), 'total ' + (d.r.lucroLiquido >= 0 ? 'pos' : 'neg'))}
+      ${d.r.taxas ? `<p class="rs-nota">Taxas de cartão do mês: ${brl(d.r.taxas)}${d.r.juros ? ` (${brl(d.r.juros)} pagos pelos clientes)` : ''} — já descontadas do lucro das vendas.</p>` : ''}
+    </div>
+
+    <h4>🧾 Para onde foi o dinheiro</h4>
+    <div class="rs-bloco">
+      ${d.gastos.length ? d.gastos.map(g => `<div class="rs-gasto">
+          <span class="rs-gic">${g.ic}</span>
+          <div><b>${esc(g.nome)}</b><small>${g.itens.length} lançamento(s)</small>
+            <div class="rs-barra"><i style="width:${(g.total / d.totalGastos) * 100}%"></i></div></div>
+          <strong>${brl(g.total)}</strong>
+        </div>`).join('') + lin('Total gasto', brl(d.totalGastos), 'total neg')
+        : '<p class="rs-nota">Nenhum gasto lançado neste mês (fora compra de aparelhos).</p>'}
+      ${(() => {
+        const fora = round2(d.gastos.reduce((t, g) => t + g.itens.filter(l => l.categoria === 'Brindes' || l.categoria === 'Manutenção').reduce((x, l) => x + l.valor, 0), 0));
+        return fora ? `<p class="rs-nota">${brl(fora)} desse total são brindes ou manutenção: brinde entra no lucro quando é dado numa venda e manutenção já soma no custo do aparelho, então não descontam de novo no lucro líquido.</p>` : '';
+      })()}
+    </div>
+
+    ${d.r.vendas.length ? `<h4>📱 Vendas</h4>
+    <div class="rs-bloco">
+      ${lin(`🏆 Melhor: ${esc(d.melhor.descricao)}${d.melhor.cliente ? ' — ' + esc(d.melhor.cliente) : ''}`, brl(d.melhor.lucro), 'pos')}
+      ${d.pior ? lin(`${d.pior.lucro < 0 ? '⚠️' : '🔻'} Menor: ${esc(d.pior.descricao)}${d.pior.cliente ? ' — ' + esc(d.pior.cliente) : ''}`, brl(d.pior.lucro), d.pior.lucro < 0 ? 'neg' : '') : ''}
+    </div>` : ''}
+
+    <h4>🏦 Caixa ${d.atual ? 'até hoje' : 'do mês'}</h4>
+    <div class="rs-bloco rs-cols">
+      ${lin('Começou com', brl(d.inicio))}
+      ${lin('Entrou', '+' + brl(d.ent), 'pos')}
+      ${lin('Saiu', '−' + brl(d.sai), 'neg')}
+      ${lin(d.atual ? 'Tem hoje' : 'Terminou com', brl(d.fim), 'total')}
+      ${d.sacado ? lin('Você retirou', brl(d.sacado)) : ''}
+    </div>
+
+    <h4>⏳ A receber e estoque</h4>
+    <div class="rs-bloco">
+      ${lin(`Boletos em aberto (${d.qtdAbertos})`, brl(d.aReceber))}
+      ${d.proximo ? lin(`Próximo: ${esc(d.proximo.v.cliente || 'cliente')} em ${fmtDate(d.proximo.b.vencimento)}`, brl(d.proximo.b.valor)) : ''}
+      ${d.atrasado ? lin('Boletos atrasados', brl(d.atrasado), 'neg') : ''}
+      ${d.cartao ? lin('Cartão a cair', brl(d.cartao)) : ''}
+      ${lin(`Estoque (${d.estoque.length} aparelho(s), a custo)`, brl(d.estoque.reduce((t, a) => t + a.custo, 0)))}
+    </div>
+
+    <h4>💡 O que eu recomendo</h4>
+    <ul class="rs-conselhos">${conselhosResumo(d).map(([ic, t]) => `<li><span>${ic}</span>${esc(t)}</li>`).join('')}</ul>
+
+    <div class="form-actions rs-acoes">
+      <button class="btn" data-action="resumo-copiar" data-v="${ym}">📋 Copiar</button>
+      <button class="btn primary" data-action="resumo-whats" data-v="${ym}">💬 Mandar no WhatsApp</button>
+    </div>
+  </div>`;
+}
+
+// Versão em texto, para copiar ou mandar no WhatsApp.
+function textoResumo(ym) {
+  const d = dadosResumo(ym);
+  const L = [`*Resumo do CFO — ${nomeMes(ym)}*`, `${state.config.loja || 'Loja'} · gerado em ${fmtDate(todayISO())}`, '',
+    `*Lucro líquido: ${brl(d.r.lucroLiquido)}*`, frasePrincipal(d), '',
+    `Faturamento: ${brl(d.r.fat)} · ${d.r.vendas.length} venda(s) · margem ${pct(d.margem)}`,
+    `Lucro das vendas: ${brl(d.r.lucro)}`, `Despesas e insumos: −${brl(d.r.despesas)}`, '', '*Gastos do mês*'];
+  if (d.gastos.length) d.gastos.forEach(g => L.push(`${g.ic} ${g.nome}: ${brl(g.total)}`));
+  else L.push('Nenhum gasto lançado.');
+  L.push(`Total: ${brl(d.totalGastos)}`, '', '*Caixa*', `Começou com ${brl(d.inicio)} · entrou ${brl(d.ent)} · saiu ${brl(d.sai)} · ${d.atual ? 'tem hoje' : 'terminou com'} ${brl(d.fim)}`);
+  if (d.aReceber) L.push(`Boletos a receber: ${brl(d.aReceber)}${d.atrasado ? ` (${brl(d.atrasado)} atrasado)` : ''}`);
+  L.push('', '*Recomendações*', ...conselhosResumo(d).map(([ic, t]) => `${ic} ${t}`));
+  return L.join('\n');
 }
 
 /* ---------- Insumos ---------- */
@@ -2780,6 +2958,9 @@ document.addEventListener('click', e => {
       }));
     }
     case 'cfo-ver-dia': ui.mes = monthOf(el.dataset.v); location.hash = '#caixa'; return;
+    case 'cfo-resumo': return openModal('📋 Resumo do CFO', htmlResumo(monthOf(todayISO())));
+    case 'resumo-copiar': return navigator.clipboard.writeText(textoResumo(el.dataset.v)).then(() => toast('Resumo copiado.'), () => toast('Não deu para copiar.'));
+    case 'resumo-whats': return window.open('https://wa.me/?text=' + encodeURIComponent(textoResumo(el.dataset.v)), '_blank', 'noopener');
     case 'cfo-filtro': ui.cfoFiltro = el.dataset.v; return rerender();
     case 'cfo-ir-conferir': e.preventDefault(); document.getElementById('cfo-conferir')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return document.querySelector('[data-bind="cfoBanco"]')?.focus({ preventScroll: true });
     case 'cfo-credito': state.config.creditoRecebe = el.dataset.v; save(); return rerender();
@@ -2842,6 +3023,7 @@ document.addEventListener('input', e => {
 
 document.addEventListener('change', e => {
   if (e.target.dataset.action === 'importar' && e.target.files[0]) importar(e.target.files[0]);
+  if (e.target.dataset.action === 'resumo-mes') { $('#modalBody').innerHTML = htmlResumo(e.target.value); return; }
   if (e.target.dataset.action === 'marcar-boleto') return marcarBoletoPago(e.target.dataset.venda, Number(e.target.dataset.parcela), e.target.checked);
   if (e.target.dataset.action === 'data-boleto') return definirDataBoleto(e.target.dataset.venda, Number(e.target.dataset.parcela), e.target.value);
   if (e.target.form?.dataset.form === 'venda' && e.target.name === 'formas') updateFormasSplit(e.target.form);
