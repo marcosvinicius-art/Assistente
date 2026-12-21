@@ -397,7 +397,7 @@ td .sk-pill + .sk-pill { margin-left: 4px; }
 .cx-legenda span { display: inline-flex; align-items: center; gap: 6px; }
 .cx-legenda i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .cx-legenda b { color: var(--text); font-weight: 600; }
-.cx-fluxo { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.cx-fluxo { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
 .cx-passo { display: flex; align-items: center; gap: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
 .cx-passo:last-child { border-color: #3f3f46; background: var(--primary-soft); }
 .cx-op { font-size: 18px; color: var(--muted); font-weight: 600; width: 14px; text-align: center; }
@@ -410,7 +410,7 @@ td .sk-pill + .sk-pill { margin-left: 4px; }
   .cols-2, .cols-3-1 { grid-template-columns: 1fr; }
   /* Numa coluna só, a tabela larga rola dentro do cartão em vez de esticar a página. */
   .grid > * { min-width: 0; }
-  .cx-tiles, .cx-fluxo { grid-template-columns: 1fr 1fr; }
+  .cx-tiles, .cx-fluxo { grid-template-columns: 1fr 1fr; grid-auto-flow: row; }
 }
 @media (max-width: 560px) {
   .cx-tiles, .cx-fluxo { grid-template-columns: 1fr; }
@@ -734,3 +734,19 @@ label.field textarea { font-weight: 400; line-height: 1.5; }
 .rs-conselhos li { display: flex; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 13px; line-height: 1.5; color: #d4d4d8; }
 .rs-acoes { position: sticky; bottom: -22px; background: var(--surface); padding: 12px 0; margin-bottom: -10px; }
 @media (max-width: 560px) { .rs-hero { flex-wrap: wrap; } .rs-hero > span { display: none; } .rs-hero em { order: 3; width: 100%; } .rs-kpis { grid-template-columns: 1fr 1fr; } .rs-grande { font-size: 24px; } .rs-acoes .btn { flex: 1; justify-content: center; } }
+
+/* CFO: quanto posso sacar */
+.cfo-saque { margin-bottom: 16px; }
+.cfo-saque-topo { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; margin-bottom: 12px; }
+.cfo-saque-valor, .cfo-saque-pct { padding: 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); min-width: 0; }
+.cfo-saque-valor { background: linear-gradient(135deg, rgba(74, 222, 128, .1), var(--surface-2) 65%); }
+.cfo-saque-grande { font-size: 30px; font-weight: 800; letter-spacing: -.03em; color: var(--green); margin: 2px 0 4px; }
+.cfo-saque-valor p { margin: 0 0 12px; font-size: 13px; color: #d4d4d8; line-height: 1.5; }
+.cfo-saque-pct .sm-chips { margin: 8px 0 14px; }
+.cfo-saque-divisao { height: 10px; border-radius: 999px; background: var(--blue); overflow: hidden; }
+.cfo-saque-divisao i { display: block; height: 100%; background: var(--green); transition: width .25s; }
+.cfo-saque-leg { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 12.5px; color: #d4d4d8; flex-wrap: wrap; }
+.cfo-saque-leg i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; }
+.cfo-saque-leg i.voce { background: var(--green); } .cfo-saque-leg i.loja { background: var(--blue); }
+.cfo-saque-fluxo { margin-bottom: 10px; }
+@media (max-width: 760px) { .cfo-saque-topo { grid-template-columns: 1fr; } .cfo-saque-grande { font-size: 26px; } }

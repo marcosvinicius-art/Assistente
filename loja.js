@@ -1689,8 +1689,10 @@ function renderCaixa() {
 // Quanto do caixa é de fato lucro livre para sacar. O saldo do caixa já conta
 // as parcelas de boleto (a venda entra inteira no dia) e os sinais de clientes
 // cujo aparelho ainda não foi vendido — nenhum dos dois é dinheiro livre.
-// Lucro a sacar = lucro de todas as vendas − despesas/insumos − o que já foi sacado.
+// Lucro a sacar = (lucro de todas as vendas − despesas/insumos) − a parte que
+// fica na loja (reinvestePct) − o que já foi sacado.
 const CAT_SAQUE = 'Retirada (pró-labore)';
+const pctReinveste = () => { const v = Number(state.config.reinvestePct); return Number.isFinite(v) && v >= 0 && v <= 100 ? v : 30; };
 function situacaoCaixa() {
   const soma = (lista, f) => lista.reduce((s, x) => s + f(x), 0);
   const saldo = saldoCaixa();
@@ -1700,10 +1702,15 @@ function situacaoCaixa() {
   const lucroVendas = soma(state.vendas, v => v.lucro);
   const despesas = soma(state.caixa, l => l.tipo === 'saida' && (l.categoria === 'Despesa' || l.categoria === 'Insumos') ? l.valor : 0);
   const sacado = soma(state.caixa, l => l.tipo === 'saida' && l.categoria === CAT_SAQUE ? l.valor : 0);
-  const lucroASacar = round2(lucroVendas - despesas - sacado);
+  const lucroTotal = round2(lucroVendas - despesas);
+  const pctReinv = pctReinveste();
+  const reinvestir = round2(Math.max(0, lucroTotal) * pctReinv / 100);
+  const parteDono = round2(lucroTotal - reinvestir);
+  const lucroASacar = round2(parteDono - sacado);
+  const semReinvestir = round2(lucroTotal - sacado);
   const livre = round2(saldo - sinais);
   const disponivel = round2(Math.max(0, Math.min(lucroASacar, livre)));
-  return { saldo, boletos, sinais, estoque, lucroVendas, despesas, sacado, lucroASacar, livre, disponivel };
+  return { saldo, boletos, sinais, estoque, lucroVendas, despesas, sacado, lucroTotal, pctReinv, reinvestir, parteDono, lucroASacar, semReinvestir, livre, disponivel };
 }
 
 function cardSituacaoCaixa() {
@@ -1747,12 +1754,13 @@ function cardSituacaoCaixa() {
       <div class="cx-fluxo">
         ${passo('Lucro das vendas', brl(s.lucroVendas), s.lucroVendas >= 0 ? 'pos' : 'neg')}
         ${passo('Despesas e insumos', brl(s.despesas), 'neg', '−')}
+        ${passo(`Fica na loja (${s.pctReinv}%)`, brl(s.reinvestir), '', '−')}
         ${passo('Já sacado', brl(s.sacado), '', '−')}
         ${passo('Lucro a sacar', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg', '=')}
       </div>
       <div class="cx-progresso"><i style="width:${pctSacado}%"></i></div>
     </div>
-    ${s.lucroASacar > s.disponivel ? `<p class="hint cx-aviso">ℹ️ ${brl(round2(s.lucroASacar - s.disponivel))} do seu lucro ainda não virou dinheiro livre: está em aparelhos no estoque ou em boletos a receber.</p>` : ''}
+    ${s.lucroASacar > s.disponivel ? `<p class="hint cx-aviso">ℹ️ ${brl(round2(s.lucroASacar - s.disponivel))} da sua parte do lucro ainda não virou dinheiro livre: está em aparelhos no estoque ou em boletos a receber.</p>` : ''}
   </section>`;
 }
 
@@ -1760,7 +1768,8 @@ function formSaque() {
   const s = situacaoCaixa();
   return `<form data-form="saque">
     <div class="summary" style="margin-bottom:14px">
-      <div><span>Lucro ainda não sacado</span><b>${brl(s.lucroASacar)}</b></div>
+      <div><span>Sua parte do lucro (${100 - s.pctReinv}%) ainda não sacada</span><b>${brl(s.lucroASacar)}</b></div>
+      <div><span>Fica na loja para reinvestir (${s.pctReinv}%)</span><b>${brl(s.reinvestir)}</b></div>
       <div><span>Dinheiro livre no caixa</span><b>${brl(s.livre)}</b></div>
       <div class="total"><span>Pode sacar agora</span><span class="pos">${brl(s.disponivel)}</span></div>
     </div>
@@ -1954,13 +1963,14 @@ function parecerCFO(probs) {
     if (s.estoque && valorParado / s.estoque > 0.4) nota -= 10;
     itens.push({ ic: '🐢', cls: 'alerta', txt: `<b>${brl(valorParado)} parado</b> em ${parados.length} aparelho(s) há mais de ${state.config.diasAlerta || 30} dias. Dinheiro parado não gira: vale baixar o preço ou anunciar em mais canais.` });
   }
-  if (s.lucroASacar < 0) {
+  if (s.semReinvestir < 0) {
     nota -= 15;
-    const porRetirada = Math.min(s.sacado, -s.lucroASacar);
+    const porRetirada = Math.min(s.sacado, -s.semReinvestir);
     itens.push(porRetirada > 0
       ? { ic: '🚨', cls: 'neg', txt: `<b>Você tirou ${brl(porRetirada)} a mais do que a loja lucrou.</b> Essas retiradas estão saindo do capital de giro, não do lucro.` }
-      : { ic: '🚨', cls: 'neg', txt: `<b>As despesas já passaram o lucro das vendas em ${brl(-s.lucroASacar)}.</b> No acumulado a loja está no prejuízo: corte despesa ou aumente a margem.` });
+      : { ic: '🚨', cls: 'neg', txt: `<b>As despesas já passaram o lucro das vendas em ${brl(-s.semReinvestir)}.</b> No acumulado a loja está no prejuízo: corte despesa ou aumente a margem.` });
   }
+  else if (s.lucroASacar < -0.01) itens.push({ ic: '🏪', cls: 'alerta', txt: `<b>Você já sacou ${brl(-s.lucroASacar)} da parte que era para ficar na loja</b> (${s.pctReinv}% do lucro). Segure os próximos saques até o lucro repor.` });
   const r = resumoMes(monthOf(hoje)), ra = resumoMes(meses[0]);
   if (ra.lucroLiquido || r.lucroLiquido) {
     const d = r.lucroLiquido - ra.lucroLiquido;
@@ -1974,6 +1984,43 @@ function parecerCFO(probs) {
     if (dias > 7) { nota -= 5; itens.push({ ic: '🗓️', cls: 'alerta', txt: `<b>Última conferência foi há ${dias} dias.</b> Um CFO confere toda semana: diferença pequena é fácil de achar, diferença de um mês inteiro não.` }); }
   }
   return { nota: Math.max(0, Math.min(100, Math.round(nota))), itens };
+}
+
+// Quanto o dono pode sacar, deixando sempre uma parte do lucro na loja.
+function cardSaqueCFO() {
+  const s = situacaoCaixa();
+  const preso = round2(Math.max(0, s.lucroASacar - s.disponivel));
+  const usado = s.parteDono > 0 ? Math.min(100, (s.sacado / s.parteDono) * 100) : 0;
+  const passo = (rot, val, cls = '', op = '') => `<div class="cx-passo">${op ? `<span class="cx-op">${op}</span>` : ''}<div><div class="cx-rot">${rot}</div><div class="cx-val ${cls}">${val}</div></div></div>`;
+  const fala = s.lucroTotal <= 0 ? 'A loja ainda não tem lucro acumulado. Por enquanto, não saque: todo dinheiro precisa girar.'
+    : s.lucroASacar < -0.01 ? `Você já sacou ${brl(-s.lucroASacar)} além da sua parte. Espere novas vendas antes do próximo saque.`
+    : s.disponivel <= 0 ? 'Sua parte do lucro está toda em estoque ou boleto. Assim que vender, o saque libera.'
+    : `Pode sacar ${brl(s.disponivel)} sem mexer nos ${brl(s.reinvestir)} que ficam na loja para comprar aparelhos.`;
+  return `<section class="card cfo-saque">
+    <div class="card-head"><div><h3>💸 Quanto posso sacar</h3><p>${100 - s.pctReinv}% do lucro é seu, ${s.pctReinv}% fica na loja para crescer</p></div></div>
+    <div class="cfo-saque-topo">
+      <div class="cfo-saque-valor">
+        <div class="cx-rot">Pode sacar agora</div>
+        <div class="cfo-saque-grande">${brl(s.disponivel)}</div>
+        <p>${fala}</p>
+        <button class="btn primary" data-action="sacar-lucro" ${s.disponivel > 0 ? '' : 'disabled'}>Sacar lucro</button>
+      </div>
+      <div class="cfo-saque-pct">
+        <div class="sm-rot">Quanto do lucro reinvestir na loja</div>
+        <div class="tabs sk-seg sm-chips">${[0, 10, 20, 30, 40, 50].map(v => `<button class="${s.pctReinv === v ? 'on' : ''}" data-action="cfo-reinveste" data-v="${v}">${v}%</button>`).join('')}</div>
+        <div class="cfo-saque-divisao"><i style="width:${100 - s.pctReinv}%"></i></div>
+        <div class="cfo-saque-leg"><span><i class="voce"></i>Você ${brl(Math.max(0, s.parteDono))}</span><span><i class="loja"></i>Loja ${brl(s.reinvestir)}</span></div>
+      </div>
+    </div>
+    <div class="cx-fluxo cfo-saque-fluxo">
+      ${passo('Lucro da loja', brl(s.lucroTotal), s.lucroTotal >= 0 ? 'pos' : 'neg')}
+      ${passo(`Fica na loja (${s.pctReinv}%)`, brl(s.reinvestir), '', '−')}
+      ${passo('Já sacado', brl(s.sacado), '', '−')}
+      ${passo('Sua parte livre', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg', '=')}
+    </div>
+    <div class="cx-progresso" title="quanto da sua parte você já sacou"><i style="width:${usado}%"></i></div>
+    ${preso ? `<p class="hint cx-aviso">ℹ️ ${brl(preso)} da sua parte ainda não virou dinheiro: está em aparelhos no estoque ou em boletos a receber. Libera quando vender ou o boleto cair.</p>` : ''}
+  </section>`;
 }
 
 function renderCFO() {
@@ -2042,6 +2089,8 @@ function renderCFO() {
     <div class="cfo-insights">
       ${p.itens.map(i => `<div class="cfo-ins cfo-${TOM[i.cls] || 'info'}"><span class="cfo-ins-ic">${i.ic}</span><div>${i.txt}</div></div>`).join('')}
     </div>
+
+    ${cardSaqueCFO()}
 
     <div class="grid cfo-grade">
       <div class="card" id="cfo-conferir">
@@ -2963,6 +3012,7 @@ document.addEventListener('click', e => {
     case 'resumo-whats': return window.open('https://wa.me/?text=' + encodeURIComponent(textoResumo(el.dataset.v)), '_blank', 'noopener');
     case 'cfo-filtro': ui.cfoFiltro = el.dataset.v; return rerender();
     case 'cfo-ir-conferir': e.preventDefault(); document.getElementById('cfo-conferir')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return document.querySelector('[data-bind="cfoBanco"]')?.focus({ preventScroll: true });
+    case 'cfo-reinveste': state.config.reinvestePct = Number(el.dataset.v); save(); return rerender();
     case 'cfo-credito': state.config.creditoRecebe = el.dataset.v; save(); return rerender();
     case 'cfo-corrigir': {
       const p = problemasCaixa()[Number(el.dataset.i)];
