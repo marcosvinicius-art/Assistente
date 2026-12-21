@@ -409,7 +409,8 @@ const ROUTES = {
   config: { title: 'Configurações', render: renderConfig },
   plataformas: { title: 'Plataformas', render: renderPlataformas },
   insumos: { title: 'Insumos', render: renderInsumos },
-  boletos: { title: 'Boletos', render: renderBoletos }
+  boletos: { title: 'Boletos', render: renderBoletos },
+  cfo: { title: 'Agente CFO', render: renderCFO }
 };
 
 const ui = {
@@ -418,6 +419,8 @@ const ui = {
   estoqueBusca: '',
   estoqueVisao: 'itens',
   boletoFiltro: 'mes',
+  cfoBanco: '',
+  cfoGaveta: '',
   boletoBusca: '',
   estoqueCondicao: '',
   estoqueMarca: '',
@@ -1590,8 +1593,14 @@ function renderCaixa() {
   const fim = inicio + ent - sai;
   const atual = ui.mes === monthOf(todayISO());
   const r = resumoMes(ui.mes);
+  const probs = problemasCaixa().filter(p => p.grav !== 'info');
 
   return `
+    <a class="card cfo-faixa ${probs.length ? 'alerta' : ''}" href="#cfo">
+      <span class="cfo-faixa-ic">🧑‍💼</span>
+      <div><b>${probs.length ? `O Agente CFO achou ${probs.length} ponto(s) no seu caixa` : 'O caixa não bate com o banco?'}</b><span>Confira o saldo com o banco e corrija os lançamentos em poucos cliques</span></div>
+      <span class="cfo-faixa-ir">Abrir CFO →</span>
+    </a>
     <div class="grid kpis">
       <div class="card kpi"><div class="label">Começou o mês com</div><div class="value">${brl(inicio)}</div><div class="sub">Saldo em 1º de ${monthLabel(ui.mes)}</div></div>
       <div class="card kpi"><div class="label">Entradas no mês</div><div class="value pos">+${brl(ent)}</div></div>
@@ -1751,6 +1760,253 @@ function salvarLancamento(form) {
   if (!(valor > 0)) return toast('Digite um valor maior que zero.');
   state.caixa.push({ id: uid(), data: f.data, tipo: f.tipo, categoria: f.categoria, descricao: f.descricao.trim(), valor });
   save(); closeModal(); rerender(); toast('Lançamento registrado.');
+}
+
+/* ---------- Agente CFO ---------- */
+// Um "diretor financeiro" por regras, sem IA (como o agente do WhatsApp):
+// confere o caixa do sistema com o que existe de verdade no banco e na gaveta,
+// acha lançamentos errados e diz o que fazer. Regras fixas porque conta de
+// dinheiro não pode depender de palpite.
+const CAT_AJUSTE = 'Ajuste de conferência';
+const RECEBE_CREDITO = {
+  hora: 'Na hora / antecipo',
+  d30: 'Tudo em 30 dias',
+  parcelado: 'Uma parcela por mês'
+};
+
+// Dinheiro de crédito que já está no caixa do sistema mas a maquininha ainda não depositou.
+function cartaoAReceber() {
+  const modo = state.config.creditoRecebe || 'hora';
+  if (modo === 'hora') return 0;
+  const hoje = todayISO();
+  let total = 0;
+  state.vendas.forEach(v => pagamentosDe(v).forEach(p => {
+    if (p.forma !== 'credito' || !(p.liquido > 0)) return;
+    if (modo === 'd30') { if (somaDias(v.data, 30) > hoje) total += p.liquido; return; }
+    const n = Math.max(1, p.parcelas || 1);
+    for (let i = 1; i <= n; i++) if (somaDias(v.data, 30 * i) > hoje) total += p.liquido / n;
+  }));
+  return round2(total);
+}
+
+// Quanto da venda entra no caixa: o que foi pago em dinheiro de verdade
+// (sem o aparelho da troca e sem o sinal, que já entrou na compra).
+const valorEsperadoVenda = v => round2(v.liquido - (v.troca ? v.troca.valor : 0) - (v.sinal || 0));
+const valorEsperadoCompra = a => round2(a.custo - (a.custoManutencao || 0));
+
+function problemasCaixa() {
+  const lista = [];
+  const add = (grav, tipo, titulo, detalhe, valor, id, corrige = true) => lista.push({ grav, tipo, titulo, detalhe, valor, id, corrige });
+  const porRef = {};
+  state.caixa.forEach(l => { if (l.ref) (porRef[l.ref] = porRef[l.ref] || []).push(l); });
+  const vendas = new Set(state.vendas.map(v => v.id));
+  const aparelhos = new Set(state.aparelhos.map(a => a.id));
+
+  // Lançamento automático que sobrou de venda ou aparelho apagado.
+  state.caixa.forEach(l => {
+    if (!l.ref) return;
+    const [tipo, id] = [l.ref.split(':')[0], l.ref.replace(/^[^:]+:/, '')];
+    const existe = tipo === 'venda' ? vendas.has(id) : aparelhos.has(id);
+    if (!existe) add('erro', 'orfao', `Lançamento sem dono: ${l.descricao || l.categoria}`, `${fmtDate(l.data)} · ${l.tipo === 'entrada' ? '+' : '−'}${brl(l.valor)} — a ${tipo === 'venda' ? 'venda' : 'compra'} foi apagada, mas o dinheiro continuou no caixa.`, l.tipo === 'entrada' ? -l.valor : l.valor, l.id);
+  });
+  // Mesmo registro lançado duas vezes.
+  Object.values(porRef).forEach(ls => ls.slice(1).forEach(l => add('erro', 'duplicado', `Lançado duas vezes: ${l.descricao || l.categoria}`, `${fmtDate(l.data)} · ${brl(l.valor)} aparece ${ls.length} vezes no caixa.`, l.tipo === 'entrada' ? -l.valor : l.valor, l.id)));
+
+  state.vendas.forEach(v => {
+    const esperado = valorEsperadoVenda(v);
+    const l = (porRef['venda:' + v.id] || [])[0];
+    if (!l && esperado > 0.01) add('aviso', 'venda-falta', `Venda fora do caixa: ${v.descricao}${v.cliente ? ' — ' + v.cliente : ''}`, `${fmtDate(v.data)} · ${brl(esperado)} que você recebeu não entrou no caixa.`, esperado, v.id);
+    else if (l && Math.abs(l.valor - esperado) > 0.01) add('erro', 'venda-valor', `Valor errado da venda: ${v.descricao}`, `No caixa está ${brl(l.valor)}, mas a venda rendeu ${brl(esperado)}.`, round2(esperado - l.valor), l.id);
+  });
+  state.aparelhos.forEach(a => {
+    const l = (porRef['compra:' + a.id] || [])[0];
+    if (!l) {
+      if (a.origem !== 'troca' && a.custo > 0) add('info', 'compra-falta', `Compra que não saiu do caixa: ${nomeAparelho(a)}`, `${fmtDate(a.dataCompra)} · ${brl(valorEsperadoCompra(a))}. Se você pagou com dinheiro da loja, lance a saída.`, -valorEsperadoCompra(a), a.id);
+      return;
+    }
+    const esperado = valorEsperadoCompra(a);
+    if (Math.abs(l.valor - esperado) > 0.01) add('erro', 'compra-valor', `Valor errado da compra: ${nomeAparelho(a)}`, `No caixa está ${brl(l.valor)}, mas o aparelho custou ${brl(esperado)}.`, round2(l.valor - esperado), l.id);
+  });
+
+  const hoje = todayISO();
+  state.caixa.filter(l => l.data > hoje).forEach(l => add('aviso', 'futuro', `Lançamento com data no futuro: ${l.descricao || l.categoria}`, `Marcado para ${fmtDate(l.data)} (${brl(l.valor)}). Já entra no saldo de hoje — confira a data.`, 0, l.id, false));
+
+  // Caixa negativo = falta lançar dinheiro que entrou (normalmente o caixa inicial).
+  let saldo = 0, minimo = 0, diaMin = null;
+  [...state.caixa].sort((a, b) => a.data.localeCompare(b.data)).forEach(l => {
+    saldo += l.tipo === 'entrada' ? l.valor : -l.valor;
+    if (saldo < minimo - 0.01) { minimo = saldo; diaMin = l.data; }
+  });
+  if (diaMin) add('erro', 'negativo', 'O caixa ficou negativo', `Em ${fmtDate(diaMin)} o sistema mostra ${brl(minimo)}. Não existe caixa negativo: falta lançar o dinheiro que você tinha (caixa inicial) ou alguma entrada.`, 0, null, false);
+
+  const ordem = { erro: 0, aviso: 1, info: 2 };
+  return lista.sort((a, b) => ordem[a.grav] - ordem[b.grav]);
+}
+
+function corrigirProblema(p) {
+  const l = p.id && state.caixa.find(x => x.id === p.id);
+  if (p.tipo === 'orfao' || p.tipo === 'duplicado') state.caixa = state.caixa.filter(x => x.id !== p.id);
+  else if (p.tipo === 'venda-valor' && l) l.valor = valorEsperadoVenda(state.vendas.find(v => 'venda:' + v.id === l.ref));
+  else if (p.tipo === 'compra-valor' && l) l.valor = valorEsperadoCompra(state.aparelhos.find(a => 'compra:' + a.id === l.ref));
+  else if (p.tipo === 'venda-falta') {
+    const v = state.vendas.find(x => x.id === p.id);
+    state.caixa.push({ id: uid(), data: v.data, tipo: 'entrada', categoria: 'Venda', descricao: 'Venda ' + v.descricao + (v.cliente ? ' — ' + v.cliente : ''), valor: valorEsperadoVenda(v), ref: 'venda:' + v.id });
+  } else if (p.tipo === 'compra-falta') {
+    const a = state.aparelhos.find(x => x.id === p.id);
+    state.caixa.push({ id: uid(), data: a.dataCompra, tipo: 'saida', categoria: 'Compra de aparelho', descricao: 'Compra ' + nomeAparelho(a), valor: valorEsperadoCompra(a), ref: 'compra:' + a.id });
+  }
+}
+
+function conferencia() {
+  const saldo = round2(saldoCaixa());
+  const boletos = round2(state.vendas.reduce((s, v) => s + (v.boletos || []).reduce((t, b) => t + (b.pago ? 0 : b.valor), 0), 0));
+  const cartao = cartaoAReceber();
+  const esperado = round2(saldo - boletos - cartao);
+  const informou = ui.cfoBanco !== '' || ui.cfoGaveta !== '';
+  const real = round2(dinheiro(ui.cfoBanco) + dinheiro(ui.cfoGaveta));
+  return { saldo, boletos, cartao, esperado, informou, real, diferenca: round2(real - esperado) };
+}
+
+// O parecer: o que um diretor financeiro falaria olhando os números.
+function parecerCFO(probs) {
+  const s = situacaoCaixa();
+  const hoje = todayISO();
+  const itens = [];
+  const meses = [0, 1, 2].map(i => monthOf(somaDias(hoje.slice(0, 8) + '01', -1 - 31 * i)));
+  const custoFixo = round2(meses.reduce((t, m) => t + state.caixa.filter(l => l.tipo === 'saida' && monthOf(l.data) === m && (l.categoria === 'Despesa' || l.categoria === 'Insumos')).reduce((x, l) => x + l.valor, 0), 0) / 3);
+  let nota = 100;
+  const erros = probs.filter(p => p.grav === 'erro').length, avisos = probs.filter(p => p.grav === 'aviso').length;
+  nota -= Math.min(40, erros * 10 + avisos * 4);
+
+  if (probs.length) itens.push({ ic: '🧹', cls: erros ? 'neg' : '', txt: `<b>${probs.length} coisa(s) no caixa precisam de atenção.</b> Enquanto isso não for arrumado, o saldo do sistema não vai bater com o banco.` });
+  else itens.push({ ic: '✅', cls: 'pos', txt: '<b>Nenhum erro nos lançamentos.</b> Se ainda não bate com o banco, falta lançar alguma despesa ou entrada que não passou pelo sistema.' });
+
+  if (custoFixo > 0) {
+    const livre = round2(s.livre - cartaoAReceber());
+    const folego = livre / custoFixo;
+    if (folego < 1) nota -= 20;
+    else if (folego < 3) nota -= 8;
+    itens.push({ ic: '⛽', cls: folego < 1 ? 'neg' : '', txt: `<b>Fôlego de ${folego < 0 ? 0 : folego.toFixed(1).replace('.', ',')} mês(es).</b> Suas despesas fixas são em média ${brl(custoFixo)}/mês e você tem ${brl(livre)} livre. ${folego < 3 ? 'O ideal é ter pelo menos 3 meses guardados.' : 'Boa reserva.'}` });
+  }
+  const parados = emEstoque().filter(a => daysBetween(a.dataCompra) > (state.config.diasAlerta || 30));
+  const valorParado = parados.reduce((t, a) => t + a.custo, 0);
+  if (parados.length) {
+    if (s.estoque && valorParado / s.estoque > 0.4) nota -= 10;
+    itens.push({ ic: '🐢', cls: '', txt: `<b>${brl(valorParado)} parado</b> em ${parados.length} aparelho(s) há mais de ${state.config.diasAlerta || 30} dias. Dinheiro parado não gira: vale baixar o preço ou anunciar em mais canais.` });
+  }
+  if (s.lucroASacar < 0) {
+    nota -= 15;
+    const porRetirada = Math.min(s.sacado, -s.lucroASacar);
+    itens.push(porRetirada > 0
+      ? { ic: '🚨', cls: 'neg', txt: `<b>Você tirou ${brl(porRetirada)} a mais do que a loja lucrou.</b> Essas retiradas estão saindo do capital de giro, não do lucro.` }
+      : { ic: '🚨', cls: 'neg', txt: `<b>As despesas já passaram o lucro das vendas em ${brl(-s.lucroASacar)}.</b> No acumulado a loja está no prejuízo: corte despesa ou aumente a margem.` });
+  }
+  const r = resumoMes(monthOf(hoje)), ra = resumoMes(meses[0]);
+  if (ra.lucroLiquido || r.lucroLiquido) {
+    const d = r.lucroLiquido - ra.lucroLiquido;
+    itens.push({ ic: d >= 0 ? '📈' : '📉', cls: '', txt: `<b>Lucro líquido do mês: ${brl(r.lucroLiquido)}</b> — ${d >= 0 ? 'acima' : 'abaixo'} do mês passado em ${brl(Math.abs(d))}.` });
+  }
+  const ultima = (state.config.conciliacoes || []).at(-1);
+  if (!ultima) { nota -= 10; itens.push({ ic: '🏦', cls: '', txt: '<b>Você nunca conferiu o caixa com o banco aqui.</b> Faça a conferência abaixo: é o único jeito de saber se o sistema está certo.' }); }
+  else {
+    const dias = daysBetween(ultima.data);
+    if (Math.abs(ultima.diferenca) > 1) nota -= 10;
+    if (dias > 7) { nota -= 5; itens.push({ ic: '🗓️', cls: '', txt: `<b>Última conferência foi há ${dias} dias.</b> Um CFO confere toda semana: diferença pequena é fácil de achar, diferença de um mês inteiro não.` }); }
+  }
+  return { nota: Math.max(0, Math.min(100, Math.round(nota))), itens };
+}
+
+function renderCFO() {
+  const probs = problemasCaixa();
+  const c = conferencia();
+  const p = parecerCFO(probs);
+  const corrigiveis = probs.filter(x => x.corrige && x.tipo !== 'compra-falta' && x.tipo !== 'duplicado');
+  const impacto = round2(probs.filter(x => x.grav !== 'info').reduce((t, x) => t + x.valor, 0));
+  const cor = p.nota >= 80 ? 'green' : p.nota >= 55 ? 'amber' : 'red';
+  const rotNota = p.nota >= 80 ? 'Caixa saudável' : p.nota >= 55 ? 'Precisa de atenção' : 'Caixa desorganizado';
+  const hist = (state.config.conciliacoes || []).slice(-6).reverse();
+  const linha = (rot, val, cls = '', op = '') => `<div class="cfo-linha ${cls}"><span>${op ? `<i>${op}</i>` : ''}${rot}</span><b>${val}</b></div>`;
+  const GRAV = { erro: ['sk-red', 'Erro'], aviso: ['sk-amber', 'Atenção'], info: ['sk-blue', 'Confira'] };
+  const BOTAO = { orfao: 'Remover', duplicado: 'Remover a repetida', 'venda-valor': 'Corrigir valor', 'compra-valor': 'Corrigir valor', 'venda-falta': 'Lançar no caixa', 'compra-falta': 'Saiu do caixa? Lançar' };
+
+  return `
+    <div class="pf-topo">
+      <div><h2>🧑‍💼 Agente CFO</h2><p>Seu diretor financeiro: confere o caixa com o banco, acha o que está errado e diz o que fazer</p></div>
+    </div>
+    <div class="grid cfo-topo">
+      <div class="card cfo-nota cfo-${cor}">
+        <div class="cfo-anel" style="--p:${p.nota}"><b>${p.nota}</b><span>de 100</span></div>
+        <div><div class="sk-rot">Saúde do caixa</div><h3>${rotNota}</h3>
+          <p>${probs.length ? `${probs.length} ponto(s) para arrumar${impacto ? ` · mexem ${brl(Math.abs(impacto))} no saldo` : ''}` : 'Lançamentos em ordem'}</p></div>
+      </div>
+      <div class="card pf-insights cfo-parecer">
+        <h3>📋 Parecer do CFO</h3>
+        <ul>${p.itens.map(i => `<li><span>${i.ic}</span><div class="${i.cls}">${i.txt}</div></li>`).join('')}</ul>
+      </div>
+    </div>
+
+    <div class="grid cfo-grade">
+      <div class="card">
+        <div class="card-head"><div><h3>1. Conferir com o banco</h3><p>Abra o app do banco e conte a gaveta. O CFO compara com o sistema.</p></div></div>
+        <div class="form-grid">
+          <label class="field">Saldo na conta do banco hoje<div class="sm-moeda"><span>R$</span><input ${ATTR_DINHEIRO} data-bind="cfoBanco" value="${esc(ui.cfoBanco)}" placeholder="0,00"></div></label>
+          <label class="field">Dinheiro na gaveta<div class="sm-moeda"><span>R$</span><input ${ATTR_DINHEIRO} data-bind="cfoGaveta" value="${esc(ui.cfoGaveta)}" placeholder="0,00"></div></label>
+        </div>
+        <div class="sm-bloco">
+          <div class="sm-rot">O crédito da maquininha cai na conta</div>
+          <div class="tabs sk-seg sm-chips">${Object.entries(RECEBE_CREDITO).map(([k, n]) => `<button class="${(state.config.creditoRecebe || 'hora') === k ? 'on' : ''}" data-action="cfo-credito" data-v="${k}">${n}</button>`).join('')}</div>
+        </div>
+        <div class="cfo-ponte">
+          ${linha('Saldo no sistema (aba Caixa)', brl(c.saldo))}
+          ${linha('Boletos que o cliente ainda não pagou', '−' + brl(c.boletos), c.boletos ? '' : 'apagado', '−')}
+          ${linha('Cartão que a maquininha ainda não depositou', '−' + brl(c.cartao), c.cartao ? '' : 'apagado', '−')}
+          ${linha('Deveria ter no banco + gaveta', brl(c.esperado), 'forte', '=')}
+          ${c.informou ? linha('Você tem de verdade', brl(c.real), 'forte') : ''}
+        </div>
+        ${c.informou ? `
+        <div class="cfo-dif ${Math.abs(c.diferenca) <= 1 ? 'ok' : 'ruim'}">
+          ${Math.abs(c.diferenca) <= 1
+            ? `<b>✅ Bateu!</b><span>O caixa do sistema confere com o banco.</span>`
+            : `<b>${c.diferenca > 0 ? 'Sobrando' : 'Faltando'} ${brl(Math.abs(c.diferenca))}</b>
+               <span>${c.diferenca > 0 ? 'Tem mais dinheiro no banco do que o sistema sabe: alguma entrada não foi lançada (aporte, venda, Pix recebido).' : 'Saiu dinheiro que o sistema não sabe: despesa, retirada, taxa do banco ou compra que não foi lançada.'}
+               ${corrigiveis.length ? ' <b>Antes de ajustar, corrija os erros ao lado — eles mudam essa diferença.</b>' : ''}</span>`}
+        </div>
+        <div class="form-actions" style="margin-top:14px">
+          ${Math.abs(c.diferenca) > 1 ? `<button class="btn" data-action="cfo-ajuste">Lançar ajuste de ${brl(Math.abs(c.diferenca))}</button>` : ''}
+          <button class="btn primary" data-action="cfo-salvar">Salvar conferência</button>
+        </div>` : '<p class="hint" style="margin-top:12px">Digite o saldo do banco para ver se bate.</p>'}
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div><h3>2. O que o CFO achou</h3><p>Lançamentos que deixam o caixa diferente da realidade</p></div>
+          ${corrigiveis.length > 1 ? `<button class="btn primary sm" data-action="cfo-corrigir-tudo">Corrigir ${corrigiveis.length} de uma vez</button>` : ''}</div>
+        ${probs.length ? `<div class="cfo-probs">${probs.map((x, i) => `<div class="cfo-prob">
+          <span class="sk-pill ${GRAV[x.grav][0]}">${GRAV[x.grav][1]}</span>
+          <div><b>${esc(x.titulo)}</b><p>${esc(x.detalhe)}</p></div>
+          ${x.corrige ? `<button class="btn sm" data-action="cfo-corrigir" data-i="${i}">${BOTAO[x.tipo]}</button>` : x.tipo === 'negativo' ? '<button class="btn sm" data-action="novo-lancamento">+ Lançamento</button>' : ''}
+        </div>`).join('')}</div>`
+        : '<div class="sk-vazio"><div>🎯</div><b>Tudo certo nos lançamentos</b><p>Nenhum lançamento duplicado, sem dono ou com valor errado.</p></div>'}
+      </div>
+    </div>
+
+    ${hist.length ? `<div class="card">
+      <div class="card-head"><div><h3>Conferências anteriores</h3><p>Faça toda semana: assim a diferença nunca acumula</p></div></div>
+      <div class="table-wrap"><table class="erp-tabela sk-tabela">
+        <thead><tr><th>Data</th><th class="num">Sistema esperava</th><th class="num">Banco + gaveta</th><th class="num">Diferença</th><th>Resultado</th></tr></thead>
+        <tbody>${hist.map(h => `<tr><td>${fmtDate(h.data)}</td><td class="num">${brl(h.esperado)}</td><td class="num">${brl(h.real)}</td>
+          <td class="num ${Math.abs(h.diferenca) <= 1 ? '' : h.diferenca > 0 ? 'pos' : 'neg'}"><b>${h.diferenca > 0 ? '+' : ''}${brl(h.diferenca)}</b></td>
+          <td>${Math.abs(h.diferenca) <= 1 ? '<span class="sk-pill sk-green">Bateu</span>' : h.ajustado ? '<span class="sk-pill sk-blue">Ajustado</span>' : '<span class="sk-pill sk-amber">Não bateu</span>'}</td></tr>`).join('')}</tbody>
+      </table></div>
+    </div>` : ''}`;
+}
+
+function salvarConferencia(ajustado = false) {
+  const c = conferencia();
+  const lista = state.config.conciliacoes || [];
+  const reg = { data: todayISO(), esperado: c.esperado, real: c.real, diferenca: c.diferenca, ajustado };
+  // Uma conferência por dia: refazer no mesmo dia substitui.
+  if (lista.length && lista.at(-1).data === reg.data) lista[lista.length - 1] = reg; else lista.push(reg);
+  state.config.conciliacoes = lista.slice(-24);
 }
 
 /* ---------- Insumos ---------- */
@@ -2377,6 +2633,26 @@ document.addEventListener('click', e => {
       Object.assign(ui, { estoqueBusca: '', estoqueCondicao: '', estoqueMarca: '', estoqueOrigem: '' });
       return rerender();
     case 'estoque-csv': return exportarEstoqueCsv();
+    case 'cfo-credito': state.config.creditoRecebe = el.dataset.v; save(); return rerender();
+    case 'cfo-corrigir': {
+      const p = problemasCaixa()[Number(el.dataset.i)];
+      if (!p) return;
+      corrigirProblema(p); save(); rerender(); return toast('Corrigido.');
+    }
+    case 'cfo-corrigir-tudo': {
+      const ps = problemasCaixa().filter(x => x.corrige && x.tipo !== 'compra-falta' && x.tipo !== 'duplicado');
+      if (!confirm(`Corrigir ${ps.length} lançamento(s)?\n\n• Remove os lançamentos sem dono\n• Acerta os valores errados\n• Lança no caixa as vendas que ficaram de fora\n\nDuplicados e compras sem saída você confere um por um.`)) return;
+      ps.forEach(corrigirProblema); save(); rerender(); return toast(`${ps.length} correção(ões) feita(s).`);
+    }
+    case 'cfo-salvar': salvarConferencia(); save(); rerender(); return toast('Conferência salva.');
+    case 'cfo-ajuste': {
+      const c = conferencia();
+      if (!confirm(`Lançar ${c.diferenca > 0 ? 'uma entrada' : 'uma saída'} de ${brl(Math.abs(c.diferenca))} como "${CAT_AJUSTE}"?\n\nO caixa do sistema passa a bater com o banco. Faça isso só depois de procurar o que faltou lançar.`)) return;
+      // Registra a conferência antes do ajuste, para o histórico guardar a diferença que existia.
+      salvarConferencia(true);
+      state.caixa.push({ id: uid(), data: todayISO(), tipo: c.diferenca > 0 ? 'entrada' : 'saida', categoria: CAT_AJUSTE, descricao: 'Ajuste da conferência com o banco', valor: Math.abs(c.diferenca) });
+      save(); rerender(); return toast('Ajuste lançado. Caixa conferido.');
+    }
     case 'filtro-boleto': ui.boletoFiltro = el.dataset.v; return rerender();
     case 'boleto-pagar': {
       const v = state.vendas.find(x => x.id === el.dataset.venda);
