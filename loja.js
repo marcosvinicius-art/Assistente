@@ -1703,11 +1703,10 @@ function situacaoCaixa() {
   const despesas = soma(state.caixa, l => l.tipo === 'saida' && (l.categoria === 'Despesa' || l.categoria === 'Insumos') ? l.valor : 0);
   const sacado = soma(state.caixa, l => l.tipo === 'saida' && l.categoria === CAT_SAQUE ? l.valor : 0);
   // Caixa de verdade: o saldo do banco digitado na conferência (ou a última
-  // conferência salva sem ajuste). Dinheiro que sumiu sem lançamento — e os
-  // ajustes de conferência já lançados — saem do lucro: não dá para sacar o que não existe.
+  // conferência salva sem ajuste). A diferença ainda não acertada mexe no lucro
+  // do saque; depois de "Lançar ajuste" ela é página virada (o ajuste não conta no lucro).
   const real = caixaReal();
-  const ajustes = soma(state.caixa, l => l.categoria === CAT_AJUSTE ? (l.tipo === 'saida' ? l.valor : -l.valor) : 0);
-  const semLancamento = round2(ajustes - real.diferenca);
+  const semLancamento = round2(-real.diferenca);
   const lucroContabil = round2(lucroVendas - despesas);
   const lucroTotal = round2(lucroContabil - semLancamento);
   const pctReinv = pctReinveste();
@@ -1772,7 +1771,7 @@ function cardSituacaoCaixa() {
       <div class="cx-fluxo">
         ${passo('Lucro das vendas', brl(s.lucroVendas), s.lucroVendas >= 0 ? 'pos' : 'neg')}
         ${passo('Despesas e insumos', brl(s.despesas), 'neg', '−')}
-        ${Math.abs(s.semLancamento) > 0.01 ? passo('Sumiu sem lançamento', brl(s.semLancamento), 'neg', '−') : ''}
+        ${Math.abs(s.semLancamento) > 0.01 ? (s.semLancamento > 0 ? passo('Sumiu sem lançamento', brl(s.semLancamento), 'neg', '−') : passo('Entrou sem lançamento', brl(-s.semLancamento), 'pos', '+')) : ''}
         ${passo(`Fica na loja (${s.pctReinv}%)`, brl(s.reinvestir), '', '−')}
         ${passo('Já sacado', brl(s.sacado), '', '−')}
         ${passo('Lucro a sacar', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg', '=')}
@@ -2009,7 +2008,8 @@ function checagemSaque(s) {
       ${item('⏳', 'A receber', receber, 'boletos e cartão que ainda não caíram')}
       ${item('🏪', 'A loja vale', total, 'caixa + estoque + a receber')}
     </div>
-    ${Math.abs(s.semLancamento) > 0.01 ? `<p class="cfo-chk-aviso ruim">⚠️ ${brl(Math.abs(s.semLancamento))} ${s.semLancamento > 0 ? 'saíram do caixa sem lançamento' : 'entraram no caixa sem lançamento'}. ${s.semLancamento > 0 ? 'Tirei esse valor do lucro' : 'Somei esse valor ao lucro'}: o saque considera o dinheiro que existe de verdade.</p>` : ''}
+    ${Math.abs(s.semLancamento) > 0.01 ? `<p class="cfo-chk-aviso ruim">⚠️ ${brl(Math.abs(s.semLancamento))} ${s.semLancamento > 0 ? 'saíram do caixa sem lançamento' : 'entraram no caixa sem lançamento'}. ${s.semLancamento > 0 ? 'Por enquanto tirei esse valor do lucro' : 'Por enquanto somei esse valor ao lucro'}. Se quer esquecer o passado e começar daqui, acerte o caixa: ele fica igual ao banco (${brl(s.real.valor)}) e a diferença sai da conta do saque.</p>
+    ${s.real.fonte === 'digitado' ? `<button class="btn primary sm cfo-chk-btn" data-action="cfo-ajuste">✔ Acertar caixa com o banco</button>` : ''}` : ''}
     ${s.real.fonte === 'sistema' || s.real.fonte === 'conferencia' ? `<p class="cfo-chk-aviso">💡 ${s.real.fonte === 'sistema' ? 'Esse caixa é o do sistema.' : 'Usei a última conferência.'} Para ter certeza, <a href="#cfo-conferir" data-action="cfo-ir-conferir">digite o saldo do banco de hoje</a> — o valor do saque se recalcula na hora.</p>` : ''}
     ${s.disponivel > 0 ? `<div class="cfo-chk-depois">Depois de sacar ${brl(s.disponivel)}, a loja fica com <b>${brl(depois)}</b> no caixa e <b>${brl(s.estoque)}</b> em aparelhos.${custoMedio ? (depois >= custoMedio ? ` <span class="pos">Ainda dá para comprar um aparelho (custo médio ${brl(custoMedio)}).</span>` : ` <span class="neg">Fica abaixo do custo médio de um aparelho (${brl(custoMedio)}): talvez seja melhor sacar menos.</span>`) : ''}</div>` : ''}
   </div>`;
@@ -2041,7 +2041,7 @@ function cardSaqueCFO() {
       </div>
     </div>
     <div class="cx-fluxo cfo-saque-fluxo">
-      ${Math.abs(s.semLancamento) > 0.01 ? passo('Lucro das vendas − despesas', brl(s.lucroContabil), 'pos') + passo('Sumiu sem lançamento', brl(s.semLancamento), 'neg', '−') : passo('Lucro da loja', brl(s.lucroTotal), s.lucroTotal >= 0 ? 'pos' : 'neg')}
+      ${Math.abs(s.semLancamento) > 0.01 ? passo('Lucro das vendas − despesas', brl(s.lucroContabil), 'pos') + (s.semLancamento > 0 ? passo('Sumiu sem lançamento', brl(s.semLancamento), 'neg', '−') : passo('Entrou sem lançamento', brl(-s.semLancamento), 'pos', '+')) : passo('Lucro da loja', brl(s.lucroTotal), s.lucroTotal >= 0 ? 'pos' : 'neg')}
       ${passo(`Fica na loja (${s.pctReinv}%)`, brl(s.reinvestir), '', '−')}
       ${passo('Já sacado', brl(s.sacado), '', '−')}
       ${passo('Sua parte livre', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg', '=')}
