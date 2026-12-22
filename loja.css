@@ -886,3 +886,54 @@ label.field textarea { font-weight: 400; line-height: 1.5; }
 .pl-cen.melhor b { color: var(--green); }
 @media (max-width: 900px) { .pl-topo { flex-direction: column; gap: 16px; } .pl-grade { grid-template-columns: 1fr; gap: 26px; } }
 @media (max-width: 560px) { .pl-fases { grid-template-columns: 1fr; } .pl-topo h3 { font-size: 24px; } .pl-obj { width: 100%; } }
+
+/* Caixa: contas conferidas */
+.cfo-faixa.certa { background: linear-gradient(135deg, rgba(74, 222, 128, .08), var(--surface) 60%); border-color: rgba(74, 222, 128, .3); }
+
+/* Estoque: pendências, ficha e cartões no celular */
+.sk-pend { display: flex; align-items: center; gap: 10px 24px; flex-wrap: wrap; padding: 14px 18px; margin-bottom: 18px; }
+.sk-pend-txt b { display: block; font-size: 14px; }
+.sk-pend-txt span { color: var(--muted); font-size: 12.5px; }
+.sk-pend-lista { display: flex; gap: 8px; flex-wrap: wrap; flex: 1; }
+.sk-pend-b { font: inherit; font-size: 13px; font-weight: 600; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 7px 12px; cursor: pointer; }
+.sk-pend-b b { color: var(--c); margin-left: 4px; }
+.sk-pend-b:hover { border-color: #52525b; }
+.sk-pend-b.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+.sk-nome { font: inherit; font-weight: 600; color: var(--text); background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.sk-nome:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sk-por { border: 0; font-family: inherit; cursor: pointer; }
+.fc { display: grid; gap: 18px; }
+.fc-topo { display: flex; gap: 12px; align-items: center; }
+.fc-topo b { display: block; font-size: 16px; }
+.fc-topo span:not(.sk-av) { color: var(--muted); font-size: 12.5px; }
+.fc-preco { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
+.fc-preco .hint { grid-column: 1 / -1; margin: 0; }
+.fc-sug { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.fc-sug button { font: inherit; text-align: left; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; cursor: pointer; }
+.fc-sug button:hover { border-color: #52525b; }
+.fc-sug span { display: block; color: var(--muted); font-size: 11.5px; }
+.fc h4 { margin: 0 0 8px; font-size: 14px; }
+.fc-hist { list-style: none; margin: 0; padding: 0; }
+.fc-hist li { display: flex; gap: 14px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.fc-hist time { color: var(--muted); white-space: nowrap; }
+.fc-hist div { flex: 1; min-width: 0; }
+.fc-hist div span { display: block; color: var(--muted); font-size: 12px; }
+.fc-hist em { font-style: normal; font-weight: 600; white-space: nowrap; }
+@media (max-width: 760px) {
+  .sk-tabela, .sk-tabela tbody, .sk-tabela tfoot { display: block; }
+  .sk-tabela thead { display: none; }
+  .sk-tabela tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+  .sk-tabela tbody td { display: block; padding: 0; border: 0; text-align: left; white-space: normal; }
+  .sk-tabela tbody td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-family: inherit; font-size: 11.5px; font-weight: 400; margin-bottom: 2px; }
+  .sk-tabela tbody td:first-child, .sk-tabela tbody td.erp-btns { grid-column: 1 / -1; }
+  .sk-tabela tbody td.erp-btns { position: static; box-shadow: none; background: none; }
+  .sk-tabela tbody tr:hover td { background: none; }
+  .sk-tabela tfoot tr { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 12px 0; }
+  .sk-tabela tfoot td { display: block; padding: 0; background: none; }
+}
+@media (max-width: 460px) { .fc-sug { grid-template-columns: 1fr; } }
+
+.cols-3-1 > * { min-width: 0; }
+.sk-manut { white-space: normal; max-width: 190px; }
+@media (max-width: 1500px) { .sk-marg .sk-meter { display: none; } }
+@media (max-width: 760px) { .sk-tabela tbody tr, .sk-tabela tfoot tr { padding-left: 18px; padding-right: 18px; } }
