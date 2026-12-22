@@ -857,3 +857,32 @@ label.field textarea { font-weight: 400; line-height: 1.5; }
   .dir-regra { flex-direction: column; align-items: stretch; gap: 10px; }
   .dir-regra .sm-moeda { width: 100%; }
 }
+
+/* CFO: plano para viver da loja */
+.pl-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+.pl-topo > div:first-child { max-width: 60ch; }
+.pl-topo h3 { margin: 4px 0 6px; font-size: 28px; letter-spacing: -.03em; line-height: 1.2; }
+.pl-topo p { margin: 0; font-size: 14px; line-height: 1.55; color: #d4d4d8; }
+.pl-obj { flex-shrink: 0; }
+.pl-obj .tabs { margin-top: 8px; }
+.pl-fases { list-style: none; margin: 22px 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.pl-fases li { padding: 12px 0 0; border-top: 3px solid #3f3f46; }
+.pl-fases li.feita, .pl-fases li.atual { border-top-color: var(--green); }
+.pl-fases b { display: block; font-size: 14px; color: var(--muted); }
+.pl-fases li.atual b { color: var(--text); }
+.pl-fases span { display: block; margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.pl-fases em { display: inline-block; margin-top: 8px; padding: 2px 9px; border-radius: 999px; font-style: normal; font-size: 12px; font-weight: 600; color: var(--green); background: var(--green-soft); }
+.pl-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; padding-top: 20px; border-top: 1px solid var(--border); }
+.pl-grade > div { min-width: 0; }
+.pl-grade h4 { margin: 0 0 14px; font-size: 15px; }
+.pl-grade .field { margin-bottom: 14px; }
+.pl-grade .hint { margin: 10px 0 0; }
+.pl-cen { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin-bottom: 14px; font-size: 13px; }
+.pl-cen span { color: #d4d4d8; }
+.pl-cen b { font-variant-numeric: tabular-nums; }
+.pl-cen > div { grid-column: 1 / -1; height: 8px; border-radius: 999px; background: #27272a; }
+.pl-cen i { display: block; height: 100%; border-radius: 999px; background: #71717a; }
+.pl-cen.melhor i { background: var(--green); }
+.pl-cen.melhor b { color: var(--green); }
+@media (max-width: 900px) { .pl-topo { flex-direction: column; gap: 16px; } .pl-grade { grid-template-columns: 1fr; gap: 26px; } }
+@media (max-width: 560px) { .pl-fases { grid-template-columns: 1fr; } .pl-topo h3 { font-size: 24px; } .pl-obj { width: 100%; } }
