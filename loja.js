@@ -461,6 +461,9 @@ const ui = {
   cfoBanco: '',
   cfoGaveta: '',
   cfoFiltro: 'todos',
+  cfoCompraCusto: '',
+  cfoCompraVenda: '',
+  cfoCompraModelo: '',
   boletoBusca: '',
   estoqueCondicao: '',
   estoqueMarca: '',
@@ -1177,8 +1180,7 @@ function salvarBrinde(form) {
   const f = Object.fromEntries(new FormData(form));
   const valor = dinheiro(f.valor);
   if (!(valor > 0)) return toast('Digite um valor maior que zero.');
-  const tipos = new FormData(form).getAll('tipo');
-  const descricao = [tipos.join(', '), f.descricao.trim()].filter(Boolean).join(' — ') || 'Compra de brindes';
+  const descricao = f.descricao.trim() || 'Compra de brindes';
   state.caixa.push({ id: uid(), data: f.data, tipo: 'saida', categoria: 'Brindes', descricao, valor });
   save(); closeModal(); rerender(); toast('Compra de brindes registrada.');
 }
@@ -1708,7 +1710,9 @@ function situacaoCaixa() {
   const real = caixaReal();
   const semLancamento = round2(-real.diferenca);
   const lucroContabil = round2(lucroVendas - despesas);
-  const lucroTotal = round2(lucroContabil - semLancamento);
+  // Só o que faltou desconta: dinheiro a mais sem explicação ainda não é lucro.
+  const lucroTotal = round2(lucroContabil - Math.max(0, semLancamento));
+  const reserva = politicaCFO().reserva;
   const pctReinv = pctReinveste();
   const reinvestir = round2(Math.max(0, lucroTotal) * pctReinv / 100);
   const parteDono = round2(lucroTotal - reinvestir);
@@ -1716,8 +1720,8 @@ function situacaoCaixa() {
   const semReinvestir = round2(lucroTotal - sacado);
   const livre = round2(saldo - sinais);
   const livreReal = round2(real.valor - sinais);
-  const disponivel = round2(Math.max(0, Math.min(lucroASacar, livreReal)));
-  return { saldo, boletos, sinais, estoque, lucroVendas, despesas, sacado, lucroContabil, semLancamento, lucroTotal, pctReinv, reinvestir, parteDono, lucroASacar, semReinvestir, livre, livreReal, real, cartao: cartaoAReceber(), disponivel };
+  const disponivel = round2(Math.max(0, Math.min(lucroASacar, livreReal - reserva)));
+  return { saldo, boletos, sinais, estoque, lucroVendas, despesas, sacado, lucroContabil, semLancamento, lucroTotal, pctReinv, reinvestir, parteDono, lucroASacar, semReinvestir, livre, livreReal, reserva, real, cartao: cartaoAReceber(), disponivel };
 }
 
 // Quanto tem de fato no banco + gaveta, e de onde veio esse número.
@@ -1771,14 +1775,14 @@ function cardSituacaoCaixa() {
       <div class="cx-fluxo">
         ${passo('Lucro das vendas', brl(s.lucroVendas), s.lucroVendas >= 0 ? 'pos' : 'neg')}
         ${passo('Despesas e insumos', brl(s.despesas), 'neg', '−')}
-        ${Math.abs(s.semLancamento) > 0.01 ? (s.semLancamento > 0 ? passo('Sumiu sem lançamento', brl(s.semLancamento), 'neg', '−') : passo('Entrou sem lançamento', brl(-s.semLancamento), 'pos', '+')) : ''}
+        ${s.semLancamento > 0.01 ? passo('Sumiu sem lançamento', brl(s.semLancamento), 'neg', '−') : ''}
         ${passo(`Fica na loja (${s.pctReinv}%)`, brl(s.reinvestir), '', '−')}
         ${passo('Já sacado', brl(s.sacado), '', '−')}
         ${passo('Lucro a sacar', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg', '=')}
       </div>
       <div class="cx-progresso"><i style="width:${pctSacado}%"></i></div>
     </div>
-    ${s.lucroASacar > s.disponivel ? `<p class="hint cx-aviso">ℹ️ ${brl(round2(s.lucroASacar - s.disponivel))} da sua parte do lucro ainda não virou dinheiro livre: está em aparelhos no estoque ou em boletos a receber.</p>` : ''}
+    ${s.lucroASacar > s.disponivel ? `<p class="hint cx-aviso">ℹ️ ${brl(round2(s.lucroASacar - s.disponivel))} da sua parte do lucro ainda não pode sair: está em estoque, a receber ou na reserva mínima de ${brl(s.reserva)}.</p>` : ''}
   </section>`;
 }
 
@@ -1789,6 +1793,7 @@ function formSaque() {
       <div><span>Sua parte do lucro (${100 - s.pctReinv}%) ainda não sacada</span><b>${brl(s.lucroASacar)}</b></div>
       <div><span>Fica na loja para reinvestir (${s.pctReinv}%)</span><b>${brl(s.reinvestir)}</b></div>
       <div><span>Dinheiro livre no caixa</span><b>${brl(s.livreReal)}</b></div>
+      <div><span>Reserva mínima que fica no caixa</span><b>${brl(s.reserva)}</b></div>
       <div class="total"><span>Pode sacar agora</span><span class="pos">${brl(s.disponivel)}</span></div>
     </div>
     <div class="form-grid">
@@ -2008,7 +2013,7 @@ function checagemSaque(s) {
       ${item('⏳', 'A receber', receber, 'boletos e cartão que ainda não caíram')}
       ${item('🏪', 'A loja vale', total, 'caixa + estoque + a receber')}
     </div>
-    ${Math.abs(s.semLancamento) > 0.01 ? `<p class="cfo-chk-aviso ruim">⚠️ ${brl(Math.abs(s.semLancamento))} ${s.semLancamento > 0 ? 'saíram do caixa sem lançamento' : 'entraram no caixa sem lançamento'}. ${s.semLancamento > 0 ? 'Por enquanto tirei esse valor do lucro' : 'Por enquanto somei esse valor ao lucro'}. Se quer esquecer o passado e começar daqui, acerte o caixa: ele fica igual ao banco (${brl(s.real.valor)}) e a diferença sai da conta do saque.</p>
+    ${Math.abs(s.semLancamento) > 0.01 ? `<p class="cfo-chk-aviso ruim">⚠️ ${brl(Math.abs(s.semLancamento))} ${s.semLancamento > 0 ? 'saíram do caixa sem lançamento' : 'entraram no caixa sem lançamento'}. ${s.semLancamento > 0 ? 'Por enquanto tirei esse valor do lucro' : 'Não conto como lucro até saber de onde veio'}. Se quer esquecer o passado e começar daqui, acerte o caixa: ele fica igual ao banco (${brl(s.real.valor)}) e a diferença sai da conta do saque.</p>
     ${s.real.fonte === 'digitado' ? `<button class="btn primary sm cfo-chk-btn" data-action="cfo-ajuste">✔ Acertar caixa com o banco</button>` : ''}` : ''}
     ${s.real.fonte === 'sistema' || s.real.fonte === 'conferencia' ? `<p class="cfo-chk-aviso">💡 ${s.real.fonte === 'sistema' ? 'Esse caixa é o do sistema.' : 'Usei a última conferência.'} Para ter certeza, <a href="#cfo-conferir" data-action="cfo-ir-conferir">digite o saldo do banco de hoje</a> — o valor do saque se recalcula na hora.</p>` : ''}
     ${s.disponivel > 0 ? `<div class="cfo-chk-depois">Depois de sacar ${brl(s.disponivel)}, a loja fica com <b>${brl(depois)}</b> no caixa e <b>${brl(s.estoque)}</b> em aparelhos.${custoMedio ? (depois >= custoMedio ? ` <span class="pos">Ainda dá para comprar um aparelho (custo médio ${brl(custoMedio)}).</span>` : ` <span class="neg">Fica abaixo do custo médio de um aparelho (${brl(custoMedio)}): talvez seja melhor sacar menos.</span>`) : ''}</div>` : ''}
@@ -2022,6 +2027,7 @@ function cardSaqueCFO() {
   const passo = (rot, val, cls = '', op = '') => `<div class="cx-passo">${op ? `<span class="cx-op">${op}</span>` : ''}<div><div class="cx-rot">${rot}</div><div class="cx-val ${cls}">${val}</div></div></div>`;
   const fala = s.lucroTotal <= 0 ? 'A loja ainda não tem lucro acumulado. Por enquanto, não saque: todo dinheiro precisa girar.'
     : s.lucroASacar < -0.01 ? `Você já sacou ${brl(-s.lucroASacar)} além da sua parte. Espere novas vendas antes do próximo saque.`
+    : s.livreReal <= s.reserva ? `O caixa livre (${brl(s.livreReal)}) não passa da reserva mínima de ${brl(s.reserva)}. Espere entrar dinheiro para sacar.`
     : s.disponivel <= 0 ? 'Sua parte do lucro está toda em estoque ou a receber, não no caixa. Assim que vender, o saque libera.'
     : `Pode sacar ${brl(s.disponivel)} sem mexer nos ${brl(s.reinvestir)} que ficam na loja para comprar aparelhos.`;
   return `<section class="card cfo-saque">
@@ -2041,15 +2047,217 @@ function cardSaqueCFO() {
       </div>
     </div>
     <div class="cx-fluxo cfo-saque-fluxo">
-      ${Math.abs(s.semLancamento) > 0.01 ? passo('Lucro das vendas − despesas', brl(s.lucroContabil), 'pos') + (s.semLancamento > 0 ? passo('Sumiu sem lançamento', brl(s.semLancamento), 'neg', '−') : passo('Entrou sem lançamento', brl(-s.semLancamento), 'pos', '+')) : passo('Lucro da loja', brl(s.lucroTotal), s.lucroTotal >= 0 ? 'pos' : 'neg')}
+      ${s.semLancamento > 0.01 ? passo('Lucro das vendas − despesas', brl(s.lucroContabil), 'pos') + passo('Sumiu sem lançamento', brl(s.semLancamento), 'neg', '−') : passo('Lucro da loja', brl(s.lucroTotal), s.lucroTotal >= 0 ? 'pos' : 'neg')}
       ${passo(`Fica na loja (${s.pctReinv}%)`, brl(s.reinvestir), '', '−')}
       ${passo('Já sacado', brl(s.sacado), '', '−')}
       ${passo('Sua parte livre', brl(s.lucroASacar), s.lucroASacar >= 0 ? 'pos' : 'neg', '=')}
     </div>
     <div class="cx-progresso" title="quanto da sua parte você já sacou"><i style="width:${usado}%"></i></div>
     ${checagemSaque(s)}
-    ${preso ? `<p class="hint cx-aviso">ℹ️ ${brl(preso)} da sua parte ainda não virou dinheiro: está em aparelhos no estoque ou em boletos a receber. Libera quando vender ou o boleto cair.</p>` : ''}
+    ${preso ? `<p class="hint cx-aviso">ℹ️ ${brl(preso)} da sua parte ainda não pode sair: está em estoque, a receber ou na reserva mínima de ${brl(s.reserva)}. Libera conforme entrar dinheiro.</p>` : ''}
   </section>`;
+}
+
+/* ---------- CFO: direção financeira ---------- */
+// As regras da casa. O CFO usa as mesmas para aprovar compra, liberar saque e
+// cobrar meta; o lojista muda na própria tela.
+function politicaCFO() {
+  const num = (v, padrao) => v == null || v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? padrao : Number(v);
+  const mes = monthOf(todayISO());
+  const anteriores = [1, 2, 3].map(i => resumoMes(somaMeses(mes + '-01', -i).slice(0, 7)).lucroLiquido);
+  const sugerida = Math.max(500, Math.ceil(Math.max(0, ...anteriores) * 1.1 / 100) * 100);
+  return {
+    margem: Math.min(90, num(state.config.cfoMargem, 10)),
+    reserva: num(state.config.cfoReserva, 1000),
+    meta: num(state.config.cfoMeta, 0) || sugerida,
+    metaSugerida: !num(state.config.cfoMeta, 0)
+  };
+}
+
+// Média de despesas e insumos por mês, só nos meses em que a loja já existia.
+function gastoMensal() {
+  const hoje = todayISO();
+  const ini = somaDias(hoje, -90);
+  const primeiro = state.caixa.map(l => l.data).sort()[0];
+  if (!primeiro) return 0;
+  const total = state.caixa.filter(l => l.tipo === 'saida' && (l.categoria === 'Despesa' || l.categoria === 'Insumos') && l.data >= ini && l.data <= hoje).reduce((t, l) => t + l.valor, 0);
+  return round2(total / Math.max(1, daysBetween(primeiro > ini ? primeiro : ini) / 30));
+}
+
+// Caixa daqui a 30 dias, contando só o que já está combinado. Boleto atrasado
+// fica de fora: enquanto não cair, não é dinheiro.
+function previsaoCaixa(s) {
+  const hoje = todayISO(), fimJanela = somaDias(hoje, 30);
+  const linhas = [];
+  parcelasBoleto().filter(x => !x.b.pago && x.b.vencimento >= hoje && x.b.vencimento <= fimJanela)
+    .sort((a, b) => a.b.vencimento.localeCompare(b.b.vencimento))
+    .forEach(({ v, b }) => linhas.push({ txt: `Boleto ${v.cliente || v.descricao} (${fmtDate(b.vencimento).slice(0, 5)})`, valor: b.valor }));
+  const modo = state.config.creditoRecebe || 'hora';
+  let cartao = 0;
+  if (modo !== 'hora') state.vendas.forEach(v => pagamentosDe(v).forEach(p => {
+    if (p.forma !== 'credito' || !(p.liquido > 0)) return;
+    const n = modo === 'd30' ? 1 : Math.max(1, p.parcelas || 1);
+    for (let i = 1; i <= n; i++) { const d = somaDias(v.data, 30 * i); if (d > hoje && d <= fimJanela) cartao += p.liquido / n; }
+  }));
+  if (cartao > 0) linhas.push({ txt: 'Cartão a cair', valor: round2(cartao) });
+  emEstoque().filter(a => a.manutencao?.orcado > 0).forEach(a => linhas.push({ txt: `Conserto ${nomeAparelho(a)}`, valor: -a.manutencao.orcado }));
+  const fixo = gastoMensal();
+  if (fixo > 0) linhas.push({ txt: 'Despesas (média do mês)', valor: -fixo });
+  return { linhas, fim: round2(s.livreReal + linhas.reduce((t, l) => t + l.valor, 0)) };
+}
+
+// Resultado de cada modelo já vendido e o teto de compra que respeita a margem.
+function desempenhoModelos(margem) {
+  const grupos = {};
+  state.vendas.forEach(v => {
+    const a = state.aparelhos.find(x => x.id === v.aparelhoId);
+    const nome = a?.modelo || v.descricao;
+    const g = grupos[nome] || (grupos[nome] = { nome, qtd: 0, lucro: 0, preco: 0, dias: 0, comDias: 0 });
+    g.qtd++; g.lucro += v.lucro; g.preco += v.preco;
+    if (a?.dataCompra) { g.dias += daysBetween(a.dataCompra, v.data); g.comDias++; }
+  });
+  return Object.values(grupos).map(g => {
+    const m = g.preco ? (g.lucro / g.preco) * 100 : 0;
+    const precoMedio = round2(g.preco / g.qtd);
+    return { ...g, lucro: round2(g.lucro), margem: m, precoMedio, dias: g.comDias ? Math.round(g.dias / g.comDias) : null,
+      teto: Math.floor(precoMedio * (1 - margem / 100)), veredito: g.lucro < 0 ? 'evite' : m >= margem ? 'compre' : 'negocie' };
+  }).sort((a, b) => b.margem - a.margem);
+}
+
+// "Posso comprar?": aprova, pede cautela ou barra, sempre com o motivo.
+function avaliarCompra(s, pol, modelos) {
+  const custo = dinheiro(ui.cfoCompraCusto);
+  if (!(custo > 0)) return null;
+  const hist = modelos.find(m => m.nome === ui.cfoCompraModelo);
+  const digitou = dinheiro(ui.cfoCompraVenda) > 0;
+  const venda = digitou ? dinheiro(ui.cfoCompraVenda) : hist?.precoMedio || 0;
+  const depois = round2(s.livreReal - custo);
+  const motivos = [];
+  let nivel = 0;
+  const add = (n, txt) => { nivel = Math.max(nivel, n); motivos.push({ n, txt }); };
+  if (depois < 0) add(2, `Não tem caixa: faltam ${brl(-depois)}.`);
+  else if (depois < pol.reserva) add(1, `O caixa cai para ${brl(depois)}, abaixo da reserva de ${brl(pol.reserva)}.`);
+  else add(0, `Cabe no caixa: sobram ${brl(depois)}, acima da reserva.`);
+  let teto = null;
+  if (venda > 0) {
+    const lucro = round2(venda - custo), m = (lucro / venda) * 100;
+    teto = Math.floor(venda * (1 - pol.margem / 100));
+    if (lucro <= 0) add(2, `Não dá lucro vendendo a ${brl(venda)}.`);
+    else if (m < pol.margem) add(2, `Lucro de ${brl(lucro)}, margem de ${pct(m)}: abaixo do mínimo de ${pct(pol.margem)}.`);
+    else add(0, `Lucro previsto de ${brl(lucro)}, margem de ${pct(m)}.`);
+  } else add(1, 'Informe por quanto pretende vender para eu calcular a margem.');
+  if (hist && digitou && venda > hist.precoMedio * 1.05) add(1, `Você vendeu esse modelo por ${brl(hist.precoMedio)} em média. Contar com ${brl(venda)} é otimista.`);
+  if (hist?.veredito === 'evite') add(1, 'Esse modelo já deu prejuízo na sua loja.');
+  if (depois >= 0 && s.livreReal > 0 && custo / s.livreReal > 0.7) add(1, `Coloca ${pct(Math.round((custo / s.livreReal) * 100))} do caixa em um aparelho só. Se demorar a vender, a loja trava.`);
+  return { nivel, motivos, teto, negociar: teto != null && teto > 0 && custo > teto };
+}
+
+// As decisões do dia, da mais urgente para a menos urgente.
+function planoCFO(s, pol, prev, modelos, probs) {
+  const hoje = todayISO();
+  const itens = [];
+  const add = (peso, cls, ic, titulo, txt, rotulo, attrs) => itens.push({ peso, cls, ic, titulo, txt, rotulo, attrs });
+  const ir = rota => `href="#${rota}"`;
+  const conferir = 'href="#cfo-conferir" data-action="cfo-ir-conferir"';
+
+  const atrasados = parcelasBoleto().filter(x => !x.b.pago && x.b.vencimento < hoje);
+  if (atrasados.length) add(100, 'ruim', '⏰', `Cobre ${brl(atrasados.reduce((t, x) => t + x.b.valor, 0))} em atraso`, `${atrasados.length} parcela(s) vencida(s). Quanto mais tempo passa, mais difícil receber.`, 'Ver boletos', ir('boletos'));
+  if (s.semReinvestir < 0) add(95, 'ruim', '🚨', 'Pare os saques', `Entre despesas e retiradas, já saiu ${brl(-s.semReinvestir)} a mais do que a loja lucrou. Isso é capital da loja.`, 'Ver caixa', ir('caixa'));
+  else if (s.lucroASacar < -0.01) add(70, 'alerta', '🏪', 'Segure os próximos saques', `Você já tirou ${brl(-s.lucroASacar)} da parte que era para ficar na loja.`, 'Ver caixa', ir('caixa'));
+  if (s.livreReal < pol.reserva) add(90, 'ruim', '🛑', 'Não compre nem saque agora', `Caixa livre de ${brl(s.livreReal)}, abaixo da reserva de ${brl(pol.reserva)}. Venda o que está em estoque primeiro.`, 'Ver estoque', ir('estoque'));
+  else if (prev.fim < pol.reserva) add(85, 'alerta', '🌧️', 'O caixa vai apertar em 30 dias', `Com o que já está combinado, ele chega a ${brl(prev.fim)}. Evite compra grande até entrar dinheiro.`);
+
+  const graves = probs.filter(x => x.grav !== 'info').length;
+  if (graves) add(80, 'alerta', '🧹', `Arrume ${graves} lançamento(s)`, 'Com lançamento errado, qualquer decisão sai errada.', 'Ver o que achei', 'href="#cfo-achei" data-action="cfo-ir-achei"');
+  const ultima = (state.config.conciliacoes || []).at(-1);
+  if (Math.abs(s.semLancamento) > 1) add(78, 'alerta', '⚖️', `Explique a diferença de ${brl(Math.abs(s.semLancamento))}`, s.semLancamento > 0 ? 'Saiu do banco sem lançamento. Procure no extrato e lance, ou acerte o caixa.' : 'Tem dinheiro a mais no banco. Até saber de onde veio, não conto como lucro.', 'Conferir', conferir);
+  else if (!ultima || daysBetween(ultima.data) > 7) add(60, 'alerta', '🏦', 'Confira o caixa com o banco', ultima ? `A última conferência foi há ${daysBetween(ultima.data)} dias. O certo é toda semana.` : 'Ainda não houve conferência. Sem ela, decido em cima de um número que pode estar errado.', 'Conferir', conferir);
+
+  emEstoque().filter(a => a.manutencao?.previsao && a.manutencao.previsao < hoje).forEach(a => add(65, 'alerta', '🔧', `Cobre o conserto do ${esc(nomeAparelho(a))}`, `Era para voltar em ${fmtDate(a.manutencao.previsao)}. Parado no conserto, ele não vende: são ${brl(a.custo)} travados.`, 'Ver estoque', ir('estoque')));
+  emEstoque().filter(a => !a.manutencao && !a.sinal && daysBetween(a.dataCompra) > (state.config.diasAlerta || 30)).sort((a, b) => b.custo - a.custo).slice(0, 2).forEach(a => {
+    const minimo = Math.ceil(a.custo / (1 - pol.margem / 100));
+    add(55, 'alerta', '🐢', `Gire o ${esc(nomeAparelho(a))}`, `Parado há ${daysBetween(a.dataCompra)} dias. ${a.precoVenda > minimo ? `Dá para baixar até ${brl(minimo)} e ainda manter ${pct(pol.margem)} de margem.` : `Já está no preço mínimo (${brl(minimo)}). Anuncie em mais canais.`}`, 'Ver estoque', ir('estoque'));
+  });
+
+  const ruim = [...modelos].reverse().find(m => m.veredito !== 'compre');
+  if (ruim) add(45, ruim.veredito === 'evite' ? 'ruim' : 'alerta', '✋', `Pague menos no ${esc(ruim.nome)}`, `${ruim.lucro < 0 ? `Já perdeu ${brl(-ruim.lucro)}` : `Margem de só ${pct(ruim.margem)}`} em ${ruim.qtd} venda(s). Pelo preço que você vende, o teto de compra é ${brl(ruim.teto)}.`);
+  const bom = modelos.find(m => m.veredito === 'compre');
+  const paraComprar = round2(s.livreReal - pol.reserva);
+  if (bom && paraComprar >= bom.teto && prev.fim >= pol.reserva) add(40, 'ok', '🎯', `Invista no ${esc(bom.nome)}`, `É o seu melhor modelo: ${pct(bom.margem)} de margem em ${bom.qtd} venda(s). Você tem ${brl(paraComprar)} para comprar sem mexer na reserva. Pague até ${brl(bom.teto)}.`);
+  return itens.sort((a, b) => b.peso - a.peso);
+}
+
+function blocosDirecaoCFO(s, pol, prev, modelos, plano) {
+  const hoje = todayISO(), mes = monthOf(hoje);
+  const r = resumoMes(mes);
+  const falta = round2(Math.max(0, pol.meta - r.lucroLiquido));
+  const progresso = Math.max(0, Math.min(100, (r.lucroLiquido / pol.meta) * 100));
+  const [ano, m] = mes.split('-').map(Number);
+  const diasRestantes = new Date(ano, m, 0).getDate() - Number(hoje.slice(8));
+  const lucroMedio = state.vendas.length ? state.vendas.reduce((t, v) => t + v.lucro, 0) / state.vendas.length : 0;
+  const vendasFaltam = lucroMedio > 0 ? Math.ceil(falta / lucroMedio) : 0;
+  const av = avaliarCompra(s, pol, modelos);
+  const VER = [['ok', '✅', 'Aprovado'], ['alerta', '⚠️', 'Só com cautela'], ['ruim', '⛔', 'Não compre assim']];
+  const MOD = { compre: ['sk-green', 'Compre mais'], negocie: ['sk-amber', 'Só mais barato'], evite: ['sk-red', 'Deu prejuízo'] };
+  const linha = (rot, val, cls = '') => `<div class="dir-lin ${cls}"><span>${rot}</span><b>${val}</b></div>`;
+  return `
+    <section class="card dir-plano">
+      <div class="card-head"><div><h3>📌 Decisões de hoje</h3><p>Em ordem de prioridade: comece pela primeira</p></div></div>
+      ${plano.length ? `<ol class="dir-lista">${plano.slice(0, 5).map((d, i) => `<li class="cfo-${d.cls}">
+        <span class="dir-num">${i + 1}</span>
+        <div><b>${d.ic} ${d.titulo}</b><p>${d.txt}</p></div>
+        ${d.rotulo ? `<a class="btn sm" ${d.attrs}>${d.rotulo}</a>` : ''}
+      </li>`).join('')}</ol>` : '<p class="hint">Nada urgente hoje. Continue vendendo e lançando tudo.</p>'}
+    </section>
+
+    <div class="grid dir-grade">
+      <section class="card">
+        <div class="card-head"><div><h3>🏁 Meta de lucro do mês</h3><p>${pol.metaSugerida ? 'Meta sugerida por mim, 10% acima do seu melhor mês recente' : 'Meta definida por você'}</p></div></div>
+        <div class="dir-meta"><b class="${r.lucroLiquido >= 0 ? 'pos' : 'neg'}">${brl(r.lucroLiquido)}</b><span>de ${brl(pol.meta)}</span></div>
+        <div class="dir-trilho"><i style="width:${progresso}%"></i></div>
+        <p class="dir-fala">${!falta ? 'Meta batida. O que entrar agora é ganho extra.'
+          : `Faltam <b>${brl(falta)}</b>, com ${diasRestantes ? `${diasRestantes} dia(s) até o fim do mês` : 'o mês acabando hoje'}.${vendasFaltam ? ` Pelo seu lucro médio (${brl(lucroMedio)} por venda), são cerca de <b>${vendasFaltam} venda(s)</b>.` : ''}`}</p>
+      </section>
+      <section class="card">
+        <div class="card-head"><div><h3>🔭 Caixa em 30 dias</h3><p>Só com o que já está combinado, sem contar vendas novas</p></div></div>
+        ${linha('Caixa livre hoje', brl(s.livreReal))}
+        ${prev.linhas.map(l => linha(esc(l.txt), (l.valor > 0 ? '+' : '−') + brl(Math.abs(l.valor)), l.valor > 0 ? 'pos' : 'neg')).join('')}
+        ${linha('Previsão', brl(prev.fim), 'total ' + (prev.fim >= pol.reserva ? 'pos' : 'neg'))}
+      </section>
+    </div>
+
+    <div class="grid dir-grade">
+      <section class="card">
+        <div class="card-head"><div><h3>🛒 Posso comprar?</h3><p>Me consulte antes de fechar negócio</p></div></div>
+        <div class="form-grid">
+          <label class="field">Vão cobrar<div class="sm-moeda"><span>R$</span><input ${ATTR_DINHEIRO} data-bind="cfoCompraCusto" value="${esc(ui.cfoCompraCusto)}"></div></label>
+          <label class="field">Vou vender por<div class="sm-moeda"><span>R$</span><input ${ATTR_DINHEIRO} data-bind="cfoCompraVenda" value="${esc(ui.cfoCompraVenda)}"></div></label>
+          <label class="field full">Modelo que você já vendeu (opcional)<select data-bind="cfoCompraModelo"><option value="">Outro modelo</option>${modelos.map(x => `<option value="${esc(x.nome)}" ${ui.cfoCompraModelo === x.nome ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></label>
+        </div>
+        ${av ? `<div class="dir-ver cfo-${VER[av.nivel][0]}">
+          <b>${VER[av.nivel][1]} ${VER[av.nivel][2]}</b>
+          <ul>${av.motivos.sort((a, b) => b.n - a.n).map(x => `<li>${x.txt}</li>`).join('')}</ul>
+          ${av.negociar ? `<p>Para manter a margem mínima, pague até <b>${brl(av.teto)}</b>.</p>` : ''}
+        </div>` : '<p class="hint">Digite o preço de compra e eu digo se aprovo.</p>'}
+      </section>
+      <section class="card">
+        <div class="card-head"><div><h3>📊 Onde colocar o dinheiro</h3><p>O resultado de cada modelo que você já vendeu</p></div></div>
+        ${modelos.length ? modelos.map(x => `<div class="dir-mod">
+          <div><b>${esc(x.nome)}</b><small>${x.qtd} venda(s)${x.dias != null ? ` · vendeu ${x.dias ? `em ${x.dias} dia(s)` : "no mesmo dia"}` : ''} · pague até ${brl(x.teto)}</small></div>
+          <div class="dir-mod-num"><b class="${x.lucro >= 0 ? 'pos' : 'neg'}">${pct(x.margem)}</b><small>${brl(x.lucro)}</small></div>
+          <span class="sk-pill ${MOD[x.veredito][0]}">${MOD[x.veredito][1]}</span>
+        </div>`).join('') : '<p class="hint">Aparece aqui depois da primeira venda.</p>'}
+      </section>
+    </div>
+
+    <section class="card dir-regras">
+      <div class="card-head"><div><h3>📜 Regras da casa</h3><p>Uso estas regras para aprovar compra, liberar saque e cobrar a meta</p></div></div>
+      <div class="dir-regras-grade">
+        <label class="field">Reserva mínima no caixa<div class="sm-moeda"><span>R$</span><input ${ATTR_DINHEIRO} data-action="cfo-politica" data-v="cfoReserva" value="${campoDinheiro(pol.reserva)}"></div></label>
+        <label class="field">Margem mínima por venda<div class="sm-moeda"><span>%</span><input type="text" inputmode="decimal" autocomplete="off" data-action="cfo-politica" data-v="cfoMargem" value="${String(pol.margem).replace('.', ',')}"></div></label>
+        <label class="field">Meta de lucro por mês<div class="sm-moeda"><span>R$</span><input ${ATTR_DINHEIRO} data-action="cfo-politica" data-v="cfoMeta" value="${campoDinheiro(pol.meta)}"></div></label>
+      </div>
+    </section>`;
 }
 
 function renderCFO() {
@@ -2070,9 +2278,6 @@ function renderCFO() {
   const BOTAO = { orfao: 'Remover', duplicado: 'Remover a repetida', 'venda-valor': 'Corrigir valor', 'compra-valor': 'Corrigir valor', 'venda-falta': 'Lançar no caixa', 'compra-falta': 'Saiu do caixa? Lançar' };
   const TOM = { neg: 'ruim', pos: 'ok', alerta: 'alerta' };
   const bateu = c.informou && Math.abs(c.diferenca) <= 1;
-  const resumo = !probs.length && bateu ? 'Tudo certo: o caixa do sistema confere com o banco.'
-    : probs.length ? `Achei ${probs.length} ponto(s) no caixa${impacto ? ` que mexem ${brl(Math.abs(impacto))} no saldo` : ''}. Comece por aqui.`
-    : 'Os lançamentos estão em ordem. Agora confira o saldo com o banco.';
   const stat = (ic, cor2, rot, val, sub) => `<div class="card sk-stat"><div class="sk-ic" style="--c:var(--${cor2});--cs:var(--${cor2}-soft)">${ic}</div>
     <div class="sk-stat-txt"><div class="sk-rot">${rot}</div><div class="sk-val">${val}</div><div class="sk-sub">${sub}</div></div></div>`;
   // Cascata: do saldo do sistema até o que deveria existir na conta.
@@ -2083,14 +2288,16 @@ function renderCFO() {
       <b>${op === '−' && val ? '−' : ''}${brl(val)}</b>
     </div>`;
   const maxHist = Math.max(1, ...hist.map(h => Math.abs(h.diferenca)));
+  const sit = situacaoCaixa(), pol = politicaCFO(), prev = previsaoCaixa(sit), modelos = desempenhoModelos(pol.margem);
+  const plano = planoCFO(sit, pol, prev, modelos, probs);
 
   return `
     <section class="card cfo-hero cfo-${cor}">
       <div class="cfo-avatar">🧑‍💼<i></i></div>
       <div class="cfo-hero-txt">
         <div class="cfo-hero-rot">Agente CFO · ${ultima ? `última conferência ${daysBetween(ultima.data) ? `há ${daysBetween(ultima.data)} dia(s)` : 'hoje'}` : 'nenhuma conferência ainda'}</div>
-        <h2>${resumo}</h2>
-        <p>Eu confiro o caixa com o banco, acho o que está errado e digo o que fazer.</p>
+        <h2>${plano.length ? 'Prioridade de hoje: ' + plano[0].titulo : 'A loja está em ordem hoje.'}</h2>
+        <p>Cuido do dinheiro da loja: digo o que fazer primeiro, se dá para comprar e quanto dá para sacar.</p>
         <div class="cfo-hero-acoes">
           ${corrigiveis.length ? `<button class="btn primary" data-action="cfo-corrigir-tudo">✨ Corrigir ${corrigiveis.length} automaticamente</button>` : ''}
           <button class="btn" data-action="cfo-resumo">📋 Pedir resumo do mês</button>
@@ -2107,6 +2314,10 @@ function renderCFO() {
       </div>
     </section>
 
+    ${blocosDirecaoCFO(sit, pol, prev, modelos, plano)}
+
+    ${cardSaqueCFO()}
+
     <div class="sk-stats">
       ${stat('🧾', 'blue', 'Saldo no sistema', brl(c.saldo), 'o que a aba Caixa mostra')}
       ${stat('⏳', 'amber', 'Cartão a cair', brl(c.cartao), c.boletos ? `+ ${brl(c.boletos)} em boletos, fora do caixa até cair` : 'crédito que a maquininha ainda não depositou')}
@@ -2114,12 +2325,6 @@ function renderCFO() {
       ${stat(bateu ? '✅' : c.informou ? '⚖️' : '❔', bateu ? 'green' : c.informou ? 'red' : 'blue', 'Diferença', c.informou ? `<span class="${bateu ? 'pos' : 'neg'}">${c.diferenca > 0 ? '+' : ''}${brl(c.diferenca)}</span>` : '—', c.informou ? (bateu ? 'bateu com o banco' : c.diferenca > 0 ? 'sobrando no banco' : 'faltando no banco') : 'digite o saldo do banco')}
       ${stat('🧹', probs.length ? 'red' : 'green', 'Pontos a arrumar', String(probs.length), impacto ? `mexem ${brl(Math.abs(impacto))} no saldo` : 'lançamentos em ordem')}
     </div>
-
-    <div class="cfo-insights">
-      ${p.itens.map(i => `<div class="cfo-ins cfo-${TOM[i.cls] || 'info'}"><span class="cfo-ins-ic">${i.ic}</span><div>${i.txt}</div></div>`).join('')}
-    </div>
-
-    ${cardSaqueCFO()}
 
     <div class="grid cfo-grade">
       <div class="card" id="cfo-conferir">
@@ -2158,7 +2363,7 @@ function renderCFO() {
         </div>` : '<p class="hint cfo-espera">👆 Digite o saldo do banco para eu ver se bate.</p>'}
       </div>
 
-      <div class="card sk-painel">
+      <div class="card sk-painel" id="cfo-achei">
         <div class="card-head"><div><h3>🔍 O que eu achei</h3><p>Lançamentos que deixam o caixa diferente da realidade</p></div></div>
         ${probs.length ? `
         <div class="sk-filtros" style="padding-top:0">
@@ -3011,6 +3216,7 @@ document.addEventListener('click', e => {
     case 'cfo-resumo': return openModal('📋 Resumo do CFO', htmlResumo(monthOf(todayISO())));
     case 'resumo-copiar': return navigator.clipboard.writeText(textoResumo(el.dataset.v)).then(() => toast('Resumo copiado.'), () => toast('Não deu para copiar.'));
     case 'resumo-whats': return window.open('https://wa.me/?text=' + encodeURIComponent(textoResumo(el.dataset.v)), '_blank', 'noopener');
+    case 'cfo-ir-achei': e.preventDefault(); return document.getElementById('cfo-achei')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     case 'cfo-filtro': ui.cfoFiltro = el.dataset.v; return rerender();
     case 'cfo-ir-conferir': e.preventDefault(); document.getElementById('cfo-conferir')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return document.querySelector('[data-bind="cfoBanco"]')?.focus({ preventScroll: true });
     case 'cfo-reinveste': state.config.reinvestePct = Number(el.dataset.v); save(); return rerender();
@@ -3074,6 +3280,11 @@ document.addEventListener('input', e => {
 
 document.addEventListener('change', e => {
   if (e.target.dataset.action === 'importar' && e.target.files[0]) importar(e.target.files[0]);
+  if (e.target.dataset.action === 'cfo-politica') {
+    // Campo vazio volta para o padrão (null, porque o servidor mescla campos).
+    state.config[e.target.dataset.v] = e.target.value.trim() === '' ? null : Math.max(0, dinheiro(e.target.value));
+    save(); rerender(); return toast('Regra salva.');
+  }
   if (e.target.dataset.action === 'resumo-mes') { $('#modalBody').innerHTML = htmlResumo(e.target.value); return; }
   if (e.target.dataset.action === 'marcar-boleto') return marcarBoletoPago(e.target.dataset.venda, Number(e.target.dataset.parcela), e.target.checked);
   if (e.target.dataset.action === 'data-boleto') return definirDataBoleto(e.target.dataset.venda, Number(e.target.dataset.parcela), e.target.value);
