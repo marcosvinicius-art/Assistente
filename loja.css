@@ -863,8 +863,6 @@ label.field textarea { font-weight: 400; line-height: 1.5; }
 .pl-topo > div:first-child { max-width: 60ch; }
 .pl-topo h3 { margin: 4px 0 6px; font-size: 28px; letter-spacing: -.03em; line-height: 1.2; }
 .pl-topo p { margin: 0; font-size: 14px; line-height: 1.55; color: #d4d4d8; }
-.pl-obj { flex-shrink: 0; }
-.pl-obj .tabs { margin-top: 8px; }
 .pl-fases { list-style: none; margin: 22px 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .pl-fases li { padding: 12px 0 0; border-top: 3px solid #3f3f46; }
 .pl-fases li.feita, .pl-fases li.atual { border-top-color: var(--green); }
@@ -885,7 +883,7 @@ label.field textarea { font-weight: 400; line-height: 1.5; }
 .pl-cen.melhor i { background: var(--green); }
 .pl-cen.melhor b { color: var(--green); }
 @media (max-width: 900px) { .pl-topo { flex-direction: column; gap: 16px; } .pl-grade { grid-template-columns: 1fr; gap: 26px; } }
-@media (max-width: 560px) { .pl-fases { grid-template-columns: 1fr; } .pl-topo h3 { font-size: 24px; } .pl-obj { width: 100%; } }
+@media (max-width: 560px) { .pl-fases { grid-template-columns: 1fr; } .pl-topo h3 { font-size: 24px; } }
 
 /* Caixa: contas conferidas */
 .cfo-faixa.certa { background: linear-gradient(135deg, rgba(74, 222, 128, .08), var(--surface) 60%); border-color: rgba(74, 222, 128, .3); }

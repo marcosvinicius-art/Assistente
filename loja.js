@@ -1812,7 +1812,9 @@ function renderCaixa() {
 // Lucro a sacar = (lucro de todas as vendas − despesas/insumos) − a parte que
 // fica na loja (reinvestePct) − o que já foi sacado.
 const CAT_SAQUE = 'Retirada (pró-labore)';
-const pctReinveste = () => { const v = Number(state.config.reinvestePct); return Number.isFinite(v) && v >= 0 && v <= 100 ? v : 30; };
+// A loja vem antes do dono: pelo menos metade do lucro sempre fica nela.
+const REINVESTE_MIN = 50;
+const pctReinveste = () => { const v = Number(state.config.reinvestePct); return Number.isFinite(v) && v <= 100 ? Math.max(REINVESTE_MIN, v) : REINVESTE_MIN; };
 function situacaoCaixa() {
   const soma = (lista, f) => lista.reduce((s, x) => s + f(x), 0);
   const saldo = saldoCaixa();
@@ -1860,6 +1862,7 @@ function cardSituacaoCaixa() {
     { nome: 'Sinais de clientes', valor: s.sinais, cor: 'var(--blue)' }
   ].filter(p => p.valor > 0);
   const totalBarra = partes.reduce((t, p) => t + p.valor, 0) || 1;
+  const rec = planoCrescimento(s).recomendado;
   const pctSacado = s.lucroVendas - s.despesas > 0 ? Math.min(100, (s.sacado / (s.lucroVendas - s.despesas)) * 100) : 0;
   const passo = (rot, val, cls = '', op = '') => `<div class="cx-passo">${op ? `<span class="cx-op">${op}</span>` : ''}<div><div class="cx-rot">${rot}</div><div class="cx-val ${cls}">${val}</div></div></div>`;
   return `<section class="card cx">
@@ -1880,8 +1883,8 @@ function cardSituacaoCaixa() {
       <div class="cx-tile cx-destaque">
         <div class="cx-rot">💸 Limite de saque</div>
         <div class="cx-grande">${brl(s.disponivel)}</div>
-        <div class="cx-sub">o CFO recomenda ${brl(planoCrescimento(s).recomendado)}</div>
-        <button class="btn primary cx-btn" data-action="sacar-lucro" ${s.disponivel > 0 ? '' : 'disabled'}>Sacar lucro</button>
+        <div class="cx-sub">máximo possível. O melhor para a loja: ${rec > 0 ? 'tirar até ' + brl(rec) : 'não sacar agora'}</div>
+        <button class="btn cx-btn" data-action="sacar-lucro" ${s.disponivel > 0 ? '' : 'disabled'}>Sacar lucro</button>
       </div>
     </div>
     <div class="cx-bloco">
@@ -1915,7 +1918,7 @@ function formSaque() {
       <div><span>Dinheiro livre no caixa</span><b>${brl(s.livreReal)}</b></div>
       <div><span>Reserva mínima que fica no caixa</span><b>${brl(s.reserva)}</b></div>
       <div><span>Limite de saque</span><b>${brl(s.disponivel)}</b></div>
-      <div class="total"><span>O CFO recomenda</span><span class="pos">${brl(recomendado)}</span></div>
+      <div class="total"><span>O melhor para a loja</span><span class="pos">${brl(recomendado)}</span></div>
     </div>
     <div class="form-grid">
       <label class="field">Valor do saque<input name="valor" ${ATTR_DINHEIRO} value="${campoDinheiro(recomendado || '')}" required></label>
@@ -1932,8 +1935,14 @@ function salvarSaque(form) {
   const valor = dinheiro(f.valor);
   if (!(valor > 0)) return toast('Digite um valor maior que zero.');
   if (!dataValida(f.data)) return;
-  const { disponivel } = situacaoCaixa();
-  if (valor > disponivel + 0.01 && !confirm(`O valor passa do que dá pra sacar agora (${brl(disponivel)}). Assim você tira dinheiro que não é lucro livre. Sacar mesmo assim?`)) return;
+  const s = situacaoCaixa(), p = planoCrescimento(s);
+  if (valor > p.recomendado + 0.01) {
+    const futuro = round2(valor * Math.pow(1 + p.cautela, 12));
+    const partes = [`Este saque não é o melhor para a loja. O CFO recomenda ${p.recomendado > 0 ? 'no máximo ' + brl(p.recomendado) : 'não sacar agora'}.`,
+      valor > s.disponivel + 0.01 ? `Ele passa do limite de ${brl(s.disponivel)}: você tiraria dinheiro que não é lucro livre.` : '',
+      `O caixa livre cai para ${brl(s.livreReal - valor)}.${futuro > valor ? ` Na loja, esse dinheiro poderia virar cerca de ${brl(futuro)} em um ano (estimativa).` : ''}`, 'Sacar mesmo assim?'];
+    if (!confirm(partes.filter(Boolean).join('\n\n'))) return;
+  }
   state.caixa.push({ id: uid(), data: f.data, tipo: 'saida', categoria: CAT_SAQUE, descricao: f.descricao.trim() || 'Saque de lucro', valor });
   save(); closeModal(); rerender(); toast(`Saque de ${brl(valor)} registrado.`);
 }
@@ -2129,6 +2138,12 @@ function parecerCFO(probs) {
   return { nota: Math.max(0, Math.min(100, Math.round(nota))), itens };
 }
 
+// Custo médio dos últimos aparelhos comprados: quanto a loja precisa ter para repor o estoque.
+function custoMedioCompra() {
+  const ultimos = [...state.aparelhos].sort((a, b) => (b.dataCompra || '').localeCompare(a.dataCompra || '')).slice(0, 5);
+  return ultimos.length ? round2(ultimos.reduce((t, a) => t + a.custo, 0) / ultimos.length) : 0;
+}
+
 // Quanto o dono pode sacar, deixando sempre uma parte do lucro na loja.
 // Antes de liberar o saque: o que a loja tem hoje e como fica depois de sacar.
 function checagemSaque(s) {
@@ -2137,9 +2152,7 @@ function checagemSaque(s) {
   const caixa = s.livreReal;
   const total = round2(caixa + s.estoque + receber);
   const depois = round2(caixa - s.disponivel);
-  // Custo médio dos últimos aparelhos comprados: referência de quanto precisa para repor o estoque.
-  const ultimos = [...state.aparelhos].sort((a, b) => (b.dataCompra || '').localeCompare(a.dataCompra || '')).slice(0, 5);
-  const custoMedio = ultimos.length ? round2(ultimos.reduce((t, a) => t + a.custo, 0) / ultimos.length) : 0;
+  const custoMedio = custoMedioCompra();
   const FONTE = {
     digitado: 'saldo que você digitou na conferência',
     conferencia: `pela conferência de ${fmtDate(s.real.data || todayISO())}`,
@@ -2181,13 +2194,14 @@ function planoCrescimento(s) {
   const fase = !salario || cobre < 0.5 ? 1 : cobre >= 1 && s.livreReal >= colchao ? 3 : 2;
   // Meses guardando todo o lucro até o capital render o que você precisa.
   const prazo = t => !(t > 0) || !lucroPreciso ? null : Math.max(0, Math.ceil(Math.log(lucroPreciso / t / capital) / Math.log(1 + t)));
-  const precisa = state.config.cfoObjetivo === 'preciso';
-  const recomendado = precisa ? s.disponivel
-    : fase === 1 ? 0
-    : fase === 2 ? round2(Math.min(s.disponivel, Math.max(0, lucroMes) * 0.2))
-    : round2(Math.min(s.disponivel, salario));
+  // O CFO trabalha para a loja: só recomenda o que sobra depois da reserva e do
+  // dinheiro para repor um aparelho, descontando o que já saiu neste mês.
+  const protegido = round2(s.reserva + custoMedioCompra());
+  const sacadoMes = state.caixa.reduce((t, l) => t + (l.tipo === 'saida' && l.categoria === CAT_SAQUE && monthOf(l.data) === monthOf(hoje) ? l.valor : 0), 0);
+  const teto = fase === 1 ? 0 : (fase === 2 ? Math.max(0, lucroMes) * 0.2 : salario) - sacadoMes;
+  const recomendado = round2(Math.max(0, Math.min(s.disponivel, teto, s.livreReal - protegido)));
   const em12 = guarda => round2(capital * Math.pow(1 + cautela * guarda, 12));
-  return { lucroMes, capital, taxa, cautela, salario, lucroPreciso, colchao, cobre, fase, precisa, recomendado, em12,
+  return { lucroMes, capital, taxa, cautela, salario, lucroPreciso, colchao, cobre, fase, protegido, sacadoMes, recomendado, em12,
     rapido: prazo(taxa), lento: prazo(cautela), poucoDado: state.vendas.length < 20 || meses < 3 };
 }
 
@@ -2195,27 +2209,19 @@ function cardPlanoCFO() {
   const s = situacaoCaixa(), p = planoCrescimento(s);
   const tempo = n => n >= 24 ? `${(n / 12).toFixed(1).replace('.', ',').replace(',0', '')} anos` : n === 1 ? '1 mês' : `${n} meses`;
   const titulo = p.recomendado > 0 ? `Pode tirar ${brl(p.recomendado)}` : 'Não saque agora';
-  const porque = p.precisa
-    ? (s.disponivel > 0 ? `Se precisa do dinheiro, este é o máximo que não compromete a reserva. Tire só o necessário: o que ficar vira aparelho.` : 'Hoje não há lucro livre no caixa. Tirar agora seria tirar capital da loja.')
-    : p.fase === 1 ? `Você não precisa do dinheiro hoje, então ele rende mais na loja. O limite é ${brl(s.disponivel)}, mas usar esse limite atrasa o seu objetivo.`
-    : p.fase === 2 ? 'A loja já paga parte do que você precisa. Tire no máximo 20% do lucro de um mês e deixe o resto trabalhando.'
-    : 'A loja já paga o seu salário e ainda sobra para crescer. Tire um valor fixo por mês, sem passar disso.';
-  const FASES = [['Construir', 'Não sacar. Todo lucro vira aparelho'], ['Transição', 'Tirar até 20% do lucro do mês'], ['Viver da loja', 'Tirar um salário fixo']];
+  const porque = p.fase === 1 ? 'O melhor para a loja é guardar todo o lucro e comprar aparelho. Ela ainda está formando o caixa.'
+    : p.recomendado <= 0 ? (p.sacadoMes > 0 && s.livreReal > p.protegido ? `Você já tirou ${brl(p.sacadoMes)} neste mês. Para a loja, chega até o mês que vem.` : `A loja precisa manter ${brl(p.protegido)} no caixa: a reserva mais o custo de um aparelho. Primeiro ela, depois o saque.`)
+    : p.fase === 2 ? 'Este valor não faz falta para a loja: a reserva e a próxima compra estão garantidas. O resto do lucro continua nela.'
+    : 'A loja paga este valor sem mexer na reserva nem na próxima compra, e ainda sobra lucro para crescer.';
+  const FASES = [['Construir', 'Não sacar. Todo lucro vira aparelho'], ['Transição', 'Até 20% do lucro do mês, se sobrar'], ['Viver da loja', 'Salário fixo, sem mexer na reserva']];
   const cen = [['Guardando tudo', 1], ['Tirando metade do lucro', .5], ['Tirando todo o lucro', 0]].map(([n, g]) => [n, p.em12(g)]);
   const custoSaque = s.disponivel > 0 && p.cautela > 0 ? round2(s.disponivel * Math.pow(1 + p.cautela, 12)) : 0;
   return `<section class="card pl">
     <div class="pl-topo">
       <div>
-        <div class="cx-rot">Minha recomendação de saque</div>
+        <div class="cx-rot">O melhor para a loja</div>
         <h3 class="${p.recomendado > 0 ? 'pos' : ''}">${titulo}</h3>
         <p>${porque}</p>
-      </div>
-      <div class="pl-obj">
-        <div class="cx-rot">Seu momento</div>
-        <div class="tabs sk-seg">
-          <button class="${p.precisa ? '' : 'on'}" data-action="cfo-objetivo" data-v="crescer">Quero crescer</button>
-          <button class="${p.precisa ? 'on' : ''}" data-action="cfo-objetivo" data-v="preciso">Preciso do dinheiro</button>
-        </div>
       </div>
     </div>
 
@@ -2255,7 +2261,7 @@ function cardSaqueCFO() {
     : s.disponivel <= 0 ? 'Sua parte do lucro está toda em estoque ou a receber, não no caixa. Assim que vender, o saque libera.'
     : `É o máximo que dá para tirar sem mexer nos ${brl(s.reinvestir)} que ficam na loja para comprar aparelhos.`;
   return `<section class="card cfo-saque">
-    <div class="card-head"><div><h3>Limite de saque</h3><p>O máximo possível, não o recomendado: ${100 - s.pctReinv}% do lucro é seu, ${s.pctReinv}% fica na loja</p></div></div>
+    <div class="card-head"><div><h3>Limite de saque</h3><p>O máximo possível, não o melhor para a loja: ${100 - s.pctReinv}% do lucro é seu, ${s.pctReinv}% fica na loja</p></div></div>
     <div class="cfo-saque-topo">
       <div class="cfo-saque-valor">
         <div class="cx-rot">Limite hoje</div>
@@ -2265,7 +2271,7 @@ function cardSaqueCFO() {
       </div>
       <div class="cfo-saque-pct">
         <div class="sm-rot">Quanto do lucro reinvestir na loja</div>
-        <div class="tabs sk-seg sm-chips">${[0, 10, 20, 30, 40, 50].map(v => `<button class="${s.pctReinv === v ? 'on' : ''}" data-action="cfo-reinveste" data-v="${v}">${v}%</button>`).join('')}</div>
+        <div class="tabs sk-seg sm-chips">${[50, 60, 70, 80, 90, 100].map(v => `<button class="${s.pctReinv === v ? 'on' : ''}" data-action="cfo-reinveste" data-v="${v}">${v}%</button>`).join('')}</div>
         <div class="cfo-saque-divisao"><i style="width:${100 - s.pctReinv}%"></i></div>
         <div class="cfo-saque-leg"><span><i class="voce"></i>Você ${brl(Math.max(0, s.parteDono))}</span><span><i class="loja"></i>Loja ${brl(s.reinvestir)}</span></div>
       </div>
@@ -3477,7 +3483,6 @@ document.addEventListener('click', e => {
     case 'cfo-ir-achei': e.preventDefault(); ui.cfoAba = 'conferir'; rerender(); return document.getElementById('cfo-achei')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     case 'cfo-filtro': ui.cfoFiltro = el.dataset.v; return rerender();
     case 'cfo-ir-conferir': e.preventDefault(); ui.cfoAba = 'conferir'; rerender(); document.getElementById('cfo-conferir')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return document.querySelector('[data-bind="cfoBanco"]')?.focus({ preventScroll: true });
-    case 'cfo-objetivo': state.config.cfoObjetivo = el.dataset.v; save(); return rerender();
     case 'cfo-reinveste': state.config.reinvestePct = Number(el.dataset.v); save(); return rerender();
     case 'cfo-credito': state.config.creditoRecebe = el.dataset.v; save(); return rerender();
     case 'cfo-corrigir': {
