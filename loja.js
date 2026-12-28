@@ -465,6 +465,7 @@ const ROUTES = {
   dashboard: { title: 'Dashboard', render: renderDashboard },
   estoque: { title: 'Estoque', render: renderEstoque },
   vendas: { title: 'Vendas', render: renderVendas },
+  garantias: { title: 'Garantias', render: renderGarantias },
   caixa: { title: 'Caixa', render: renderCaixa },
   simulador: { title: 'Simular margem', render: renderSimulador },
   parcelamento: { title: 'Parcelamento & Juros', render: renderParcelamento },
@@ -481,6 +482,8 @@ const ui = {
   estoqueBusca: '',
   estoqueVisao: 'itens',
   boletoFiltro: 'mes',
+  garantiaFiltro: 'ativas',
+  garantiaBusca: '',
   cfoBanco: '',
   cfoGaveta: '',
   cfoFiltro: 'todos',
@@ -1661,6 +1664,86 @@ function garantiaBadge(v) {
   return ate >= todayISO()
     ? `<span class="badge b-green">garantia até ${fmtDate(ate)}</span>`
     : `<span class="badge b-gray">garantia venceu ${fmtDate(ate)}</span>`;
+}
+
+/* ---------- Garantias ---------- */
+const GARANTIA_AVISO = 30; // dias antes do fim em que a garantia conta como "saindo"
+
+// Dias que faltam: 0 = último dia (ainda vale), negativo = já venceu.
+function garantiasVendidas() {
+  const hoje = todayISO();
+  return state.vendas.filter(garantiaAte).map(v => {
+    const ate = garantiaAte(v);
+    const falta = ate >= hoje ? daysBetween(hoje, ate) : -daysBetween(ate, hoje);
+    return { v, ate, falta, tipo: falta < 0 ? 'vencidas' : falta <= GARANTIA_AVISO ? 'saindo' : 'tranquilas' };
+  });
+}
+
+function pilulaGarantia(falta) {
+  const dias = n => `${n} dia${n === 1 ? '' : 's'}`;
+  const [cls, txt] = falta < 0 ? ['sk-gray', `Venceu há ${dias(-falta)}`]
+    : falta === 0 ? ['sk-red', 'Último dia hoje']
+    : [falta <= 7 ? 'sk-red' : falta <= GARANTIA_AVISO ? 'sk-amber' : 'sk-green', `${falta === 1 ? 'Falta' : 'Faltam'} ${dias(falta)}`];
+  return `<span class="sk-pill ${cls}">${txt}</span>`;
+}
+
+function renderGarantias() {
+  const todas = garantiasVendidas();
+  const ativas = todas.filter(g => g.falta >= 0);
+  const saindo = todas.filter(g => g.tipo === 'saindo');
+  const vencidas = todas.filter(g => g.tipo === 'vencidas');
+  const semGarantia = state.vendas.length - todas.length;
+  const filtro = ui.garantiaFiltro;
+  const busca = ui.garantiaBusca.trim().toLowerCase();
+  // Buscando, procura em todas: o cliente chega com o aparelho e a dúvida é se ainda vale.
+  const lista = (busca
+    ? todas.filter(({ v }) => [v.descricao, v.imei, v.cliente, v.telefone, v.cpf].join(' ').toLowerCase().includes(busca))
+    : { ativas, saindo, vencidas }[filtro])
+    // Primeiro a que acaba antes; as vencidas vão para o fim, da mais recente para a mais antiga.
+    .sort((a, b) => (a.falta < 0) - (b.falta < 0) || (a.falta < 0 ? b.falta - a.falta : a.falta - b.falta));
+  const proxima = [...ativas].sort((a, b) => a.falta - b.falta)[0];
+  const stat = (ic, cor, rot, val, sub, v) => `<button class="card sk-stat sk-click" data-action="filtro-garantia" data-v="${v}">
+      <div class="sk-ic" style="--c:var(--${cor});--cs:var(--${cor}-soft)">${ic}</div>
+      <div class="sk-stat-txt"><div class="sk-rot">${rot}</div><div class="sk-val">${val}</div><div class="sk-sub">${sub}</div></div>
+    </button>`;
+  const vazio = busca ? ['🔍', 'Nenhum aparelho encontrado', 'Confira o nome, o telefone ou o IMEI.']
+    : { ativas: ['🛡️', 'Nenhum aparelho na garantia', 'Quando você vender com garantia, ele aparece aqui.'],
+        saindo: ['👍', 'Nenhuma garantia acabando', `Nenhum aparelho sai da garantia nos próximos ${GARANTIA_AVISO} dias.`],
+        vencidas: ['📭', 'Nenhuma garantia vencida', 'Todos os aparelhos vendidos com garantia ainda estão cobertos.'] }[filtro];
+
+  return `
+    <div class="pf-topo">
+      <div><h2>Garantia dos aparelhos vendidos</h2><p>Quem ainda está coberto e quem está perto de sair</p></div>
+    </div>
+    <div class="sk-stats gar-stats">
+      ${stat('🛡️', 'green', 'Na garantia', ativas.length, proxima ? `Próxima a acabar: ${fmtDate(proxima.ate)}` : 'Nenhuma no momento', 'ativas')}
+      ${stat('⏳', 'amber', 'Saindo da garantia', saindo.length, `Acabam em até ${GARANTIA_AVISO} dias`, 'saindo')}
+      ${stat('📁', 'blue', 'Já saíram', vencidas.length, 'Garantia vencida', 'vencidas')}
+    </div>
+    <div class="card sk-painel">
+      <div class="sk-filtros" style="padding-top:0">
+        <div class="tabs sk-seg">${[['ativas', 'Na garantia'], ['saindo', 'Saindo'], ['vencidas', 'Já saíram']].map(([k, n]) => `<button class="${!busca && filtro === k ? 'on' : ''}" data-action="filtro-garantia" data-v="${k}">${n}</button>`).join('')}</div>
+        <label class="sk-busca"><span>🔍</span><input type="search" placeholder="Cliente, telefone, IMEI ou modelo" data-bind="garantiaBusca" value="${esc(ui.garantiaBusca)}"></label>
+      </div>
+      ${busca ? '<p class="hint" style="margin:-4px 0 10px">Buscando em todas as garantias, inclusive as vencidas.</p>' : ''}
+      ${lista.length ? `<div class="table-wrap"><table class="erp-tabela sk-tabela">
+        <thead><tr><th>Aparelho</th><th>Cliente</th><th>Vendido em</th><th>Garantia até</th><th>Situação</th><th class="erp-btns"></th></tr></thead>
+        <tbody>${lista.map(({ v, ate, falta }) => {
+          const tel = digitos(v.telefone);
+          const usado = falta < 0 ? 100 : Math.min(100, (1 - falta / v.garantiaDias) * 100);
+          const cor = falta < 0 ? 'muted' : falta <= 7 ? 'red' : falta <= GARANTIA_AVISO ? 'amber' : 'green';
+          return `<tr>
+            <td><div class="cell-title">${esc(v.descricao)}</div><div class="cell-sub">${v.imei ? 'IMEI ' + esc(v.imei) : 'sem IMEI'}</div></td>
+            <td data-l="Cliente"><div class="cell-title">${esc(v.cliente || 'Sem nome')}</div><div class="cell-sub">${esc(v.telefone || 'sem telefone')}</div></td>
+            <td data-l="Vendido em">${fmtDate(v.data)}</td>
+            <td data-l="Garantia até"><div class="cell-title">${fmtDate(ate)}</div><div class="cell-sub">${v.garantiaDias} dias</div></td>
+            <td data-l="Situação">${pilulaGarantia(falta)}<div class="sk-meter gar-meter"><i style="width:${usado}%;background:var(--${cor})"></i></div></td>
+            <td class="num erp-btns"><button class="btn sm" data-action="recibo" data-id="${v.id}">Recibo</button>${tel.length >= 10 ? ` <a class="btn sm" href="https://wa.me/${tel.length <= 11 ? '55' + tel : tel}" target="_blank" rel="noopener">WhatsApp</a>` : ''}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>` : `<div class="sk-vazio"><div>${vazio[0]}</div><b>${vazio[1]}</b><p>${vazio[2]}</p></div>`}
+      ${semGarantia ? `<p class="hint" style="margin-top:28px">${semGarantia} venda(s) registrada(s) sem garantia não aparecem aqui.</p>` : ''}
+    </div>`;
 }
 
 /* ---------- Recibo e WhatsApp ---------- */
@@ -3504,6 +3587,7 @@ document.addEventListener('click', e => {
       state.caixa.push({ id: uid(), data: todayISO(), tipo: c.diferenca > 0 ? 'entrada' : 'saida', categoria: CAT_AJUSTE, descricao: 'Ajuste da conferência com o banco', valor: Math.abs(c.diferenca) });
       save(); rerender(); return toast('Ajuste lançado. Caixa conferido.');
     }
+    case 'filtro-garantia': Object.assign(ui, { garantiaFiltro: el.dataset.v, garantiaBusca: '' }); return rerender();
     case 'filtro-boleto': ui.boletoFiltro = el.dataset.v; return rerender();
     case 'boleto-pagar': {
       const v = state.vendas.find(x => x.id === el.dataset.venda);
