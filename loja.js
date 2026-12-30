@@ -466,6 +466,7 @@ const ROUTES = {
   estoque: { title: 'Estoque', render: renderEstoque },
   vendas: { title: 'Vendas', render: renderVendas },
   garantias: { title: 'Garantias', render: renderGarantias },
+  radar: { title: 'Radar de iPhones', render: renderRadar },
   caixa: { title: 'Caixa', render: renderCaixa },
   simulador: { title: 'Simular margem', render: renderSimulador },
   parcelamento: { title: 'Parcelamento & Juros', render: renderParcelamento },
@@ -1744,6 +1745,146 @@ function renderGarantias() {
       </table></div>` : `<div class="sk-vazio"><div>${vazio[0]}</div><b>${vazio[1]}</b><p>${vazio[2]}</p></div>`}
       ${semGarantia ? `<p class="hint" style="margin-top:28px">${semGarantia} venda(s) registrada(s) sem garantia não aparecem aqui.</p>` : ''}
     </div>`;
+}
+
+/* ---------- Radar: iPhones mais procurados ---------- */
+// Ninguém publica venda de iPhone por cidade. A região sai do que a própria loja
+// enxerga (vendas e pedidos de clientes); o Brasil, destas pesquisas publicadas.
+// Ao atualizar: trocar os números, as fontes e a data.
+const MERCADO_BR = {
+  data: 'dados de 2026',
+  fontes: [
+    ['Mercado Phone', 'https://www.tecmundo.com.br/mercado/413979-brasileiros-trocam-celulares-novos-por-seminovos-premium-diz-relatorio.htm'],
+    ['OLX', 'https://canaltech.com.br/smartphone/iphone-11-ainda-e-o-usado-mais-vendido-do-brasil-mesmo-apos-7-anos-do-lancamento/']
+  ],
+  // forca: 0 a 4. preco: mediana dos anúncios de usados na OLX, jan–set/2026.
+  modelos: {
+    'iPhone 13': { forca: 4, nota: '1º nas lojas (Mercado Phone)', preco: 2187 },
+    'iPhone 11': { forca: 4, nota: '1º na OLX', preco: 1001 },
+    'iPhone 15': { forca: 3, nota: 'Top 5 · +68% na OLX', preco: 3839 },
+    'iPhone 14': { forca: 3, nota: 'Top 5 · +49% na OLX', preco: 2876 },
+    'iPhone 15 Pro Max': { forca: 3, nota: 'Top 5 nas lojas' },
+    'iPhone 17 Pro Max': { forca: 3, nota: '3º nas lojas' },
+    'iPhone 16': { forca: 2, nota: 'O que mais cresce: +107% na OLX', preco: 4841 },
+    'iPhone 12': { forca: 1, nota: '+19% na OLX', preco: 1501 }
+  }
+};
+const RADAR_DIAS = 180;
+const RADAR_MARGEM_MIN = 0.05; // abaixo disso vende, mas quase não deixa dinheiro na loja
+const UF_DDDS = { SP: '11 12 13 14 15 16 17 18 19', RJ: '21 22 24', ES: '27 28', MG: '31 32 33 34 35 37 38', PR: '41 42 43 44 45 46', SC: '47 48 49', RS: '51 53 54 55', DF: '61', GO: '62 64', TO: '63', MT: '65 66', MS: '67', AC: '68', RO: '69', BA: '71 73 74 75 77', SE: '79', PE: '81 87', AL: '82', PB: '83', RN: '84', CE: '85 88', PI: '86 89', PA: '91 93 94', AM: '92 97', RR: '95', AP: '96', MA: '98 99' };
+const ufDoDdd = ddd => Object.keys(UF_DDDS).find(uf => UF_DDDS[uf].split(' ').includes(ddd)) || '';
+
+// A região é o DDD que mais aparece nos clientes; sem nenhum, o da própria loja.
+function regiaoDaLoja() {
+  const ddd = tel => { const d = digitos(tel).replace(/^55(?=\d{10,11}$)/, ''); return d.length === 10 || d.length === 11 ? d.slice(0, 2) : ''; };
+  const conta = {};
+  state.vendas.forEach(v => { const d = ddd(v.telefone); if (d) conta[d] = (conta[d] || 0) + 1; });
+  const mais = Object.keys(conta).sort((a, b) => conta[b] - conta[a])[0] || ddd(state.config.telefone);
+  return mais ? { ddd: mais, uf: ufDoDdd(mais) } : null;
+}
+
+// "Apple 15 Pro Max 256", "iphone 15 pro max" e "15 PRO MAX" são o mesmo modelo.
+function modeloIphone(texto) {
+  // Outras marcas também têm "14" e "15" (Xiaomi 14, Galaxy A15): só vale com Apple/iPhone ou começando pelo número.
+  if (!/iphone|apple|^\s*\d/i.test(texto || '') || /watch|ipad|macbook|airpods/i.test(texto)) return '';
+  const m = String(texto || '').toLowerCase().match(/(?:^|[^\da-z])(?:iphone\s*)?(1[1-9]|xs|xr|x|se|air|duo)(e)?(?![\da-z])\s*(pro\s*max|pro|plus|mini|max)?/);
+  if (!m || (!/^\d/.test(m[1]) && !/iphone/i.test(texto))) return '';
+  const base = /^\d/.test(m[1]) ? m[1] + (m[2] || '') : { xs: 'XS', xr: 'XR', x: 'X', se: 'SE', air: 'Air', duo: 'Duo' }[m[1]];
+  const linha = (m[3] || '').replace(/\s+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).replace('Mini', 'mini').replace(/^Pro ?Max$/, 'Pro Max');
+  return ['iPhone', base, linha].filter(Boolean).join(' ');
+}
+
+function radarModelos() {
+  const desde = somaDias(todayISO(), -RADAR_DIAS);
+  const r = {};
+  const de = nome => r[nome] || (r[nome] = { nome, vendas: 0, fat: 0, lucro: 0, dias: [], pedidos: 0, estoque: 0, br: MERCADO_BR.modelos[nome] });
+  Object.keys(MERCADO_BR.modelos).forEach(de);
+  state.vendas.filter(v => v.data >= desde).forEach(v => {
+    const nome = modeloIphone(v.descricao);
+    if (!nome) return;
+    const m = de(nome);
+    m.vendas++; m.fat += v.cobrado; m.lucro += v.lucro;
+    if (v.dataCompra) m.dias.push(daysBetween(v.dataCompra, v.data));
+  });
+  (state.config.procuras || []).filter(p => p.data >= desde).forEach(p => de(p.modelo).pedidos++);
+  // Em manutenção também conta: já é da loja e vai voltar para a venda.
+  emEstoque().forEach(a => { const nome = modeloIphone(nomeAparelho(a)); if (nome) de(nome).estoque++; });
+  return Object.values(r).map(m => {
+    // O que acontece na loja pesa mais que a pesquisa nacional: 1 venda = 3, 1 pedido = 2.
+    m.regiao = m.vendas * 3 + m.pedidos * 2;
+    m.pontos = m.regiao + (m.br ? m.br.forca : 0);
+    m.lucroMedio = m.vendas ? m.lucro / m.vendas : null;
+    m.dica = m.estoque ? { cls: 'sk-blue', txt: `Já tem ${m.estoque}`, sub: 'Venda antes de repor' }
+      : m.vendas && m.lucroMedio <= 0 ? { cls: 'sk-red', txt: 'Cuidado', sub: 'Vendeu sem lucro' }
+      : m.vendas && m.lucro / m.fat < RADAR_MARGEM_MIN ? { cls: 'sk-amber', txt: 'Só se for barato', sub: 'Sai, mas sobra pouco' }
+      : m.vendas + m.pedidos >= 2 ? { cls: 'sk-green', txt: 'Comprar', sub: 'Tem procura, falta aqui', comprar: true }
+      : m.regiao ? { cls: 'sk-amber', txt: 'Boa aposta', sub: 'Já teve procura aqui' }
+      : { cls: 'sk-gray', txt: 'Observar', sub: 'Ainda sem procura aqui' };
+    return m;
+  }).filter(m => m.pontos).sort((a, b) => b.pontos - a.pontos || b.regiao - a.regiao);
+}
+
+function renderRadar() {
+  const lista = radarModelos();
+  const reg = regiaoDaLoja();
+  const nomeReg = reg ? `DDD ${reg.ddd}${reg.uf ? ' · ' + reg.uf : ''}` : 'sua região';
+  const max = Math.max(1, ...lista.map(m => m.pontos));
+  const daRegiao = [...lista].filter(m => m.regiao).sort((a, b) => b.regiao - a.regiao || b.pontos - a.pontos)[0];
+  const comprar = lista.filter(m => m.dica.comprar);
+  const vendas = lista.reduce((s, m) => s + m.vendas, 0), pedidos = lista.reduce((s, m) => s + m.pedidos, 0);
+  const procuras = [...(state.config.procuras || [])].sort((a, b) => b.data.localeCompare(a.data)).slice(0, 6);
+  const opcoes = [...new Set([...lista.map(m => m.nome), ...['16', '17'].flatMap(n => ['', ' Pro', ' Pro Max'].map(l => 'iPhone ' + n + l)), 'iPhone 13 Pro', 'iPhone 13 Pro Max', 'iPhone 14 Pro', 'iPhone 14 Pro Max', 'iPhone 15 Pro', 'iPhone 16e', 'iPhone XR'])].sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+  const olx = nome => `https://www.olx.com.br/celulares/apple${reg && reg.uf ? '/estado-' + reg.uf.toLowerCase() : ''}?q=${encodeURIComponent(nome.toLowerCase())}`;
+  const trends = `https://trends.google.com/trends/explore?date=today%203-m&geo=BR${reg && reg.uf ? '-' + reg.uf : ''}&q=${lista.slice(0, 5).map(m => encodeURIComponent(m.nome.toLowerCase())).join(',')}`;
+  const stat = (ic, cor, rot, val, sub) => `<div class="card sk-stat">
+      <div class="sk-ic" style="--c:var(--${cor});--cs:var(--${cor}-soft)">${ic}</div>
+      <div class="sk-stat-txt"><div class="sk-rot">${rot}</div><div class="sk-val">${val}</div><div class="sk-sub">${sub}</div></div>
+    </div>`;
+
+  return `
+    <div class="pf-topo">
+      <div><h2>iPhones mais procurados · ${nomeReg}</h2><p>Suas vendas e os pedidos dos seus clientes, comparados com o que mais vende no Brasil</p></div>
+      <div class="toolbar"><a class="btn" href="${trends}" target="_blank" rel="noopener">Buscas no Google${reg && reg.uf ? ' em ' + reg.uf : ''} ↗</a></div>
+    </div>
+    <div class="sk-stats gar-stats">
+      ${stat('🔥', 'amber', 'Mais comprado com você', daRegiao ? daRegiao.nome : '—', daRegiao ? `${daRegiao.vendas} venda(s) · ${daRegiao.pedidos} pedido(s)` : 'Ainda sem vendas de iPhone')}
+      ${stat('🛒', 'green', 'Para comprar agora', comprar.length ? comprar[0].nome : '—', comprar.length ? (comprar.length > 1 ? `e mais ${comprar.length - 1} modelo(s) com procura` : 'Tem procura e você está sem') : 'Nada com procura faltando')}
+      ${stat('📍', 'blue', 'Base da sua região', vendas + pedidos, `${vendas} venda(s) e ${pedidos} pedido(s) em 6 meses`)}
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Cliente pediu e você não tinha?</h3><p>Anote na hora. É isso que mostra o que falta na sua região</p></div></div>
+      <form data-form="procura" class="rad-form">
+        <select name="modelo" aria-label="Modelo que o cliente pediu" required><option value="">Escolha o modelo</option>${opcoes.map(o => `<option>${esc(o)}</option>`).join('')}</select>
+        <button class="btn primary">Anotar pedido</button>
+      </form>
+      ${procuras.length ? `<div class="rad-pedidos">${procuras.map(p => `<span>${esc(p.modelo)} <em>${fmtDate(p.data).slice(0, 5)}</em><button type="button" data-action="excluir-procura" data-id="${p.id}" aria-label="Apagar pedido de ${esc(p.modelo)}" title="Apagar">×</button></span>`).join('')}</div>` : ''}
+    </div>
+    <div class="card sk-painel">
+      <div class="card-head"><div><h3>Ranking</h3><p>Últimos 6 meses na sua loja + pesquisas nacionais (${MERCADO_BR.data})</p></div></div>
+      <div class="table-wrap"><table class="erp-tabela sk-tabela">
+        <thead><tr><th>Modelo</th><th>Procura</th><th>Com seus clientes</th><th>No Brasil</th><th class="num">Seu lucro médio</th><th>O que fazer</th><th class="erp-btns"></th></tr></thead>
+        <tbody>${lista.map((m, i) => `<tr>
+          <td><div class="rad-mod"><b>${i + 1}º</b><div class="cell-title">${esc(m.nome)}</div></div></td>
+          <td data-l="Procura"><div class="rad-barra" title="Região ${m.regiao} + Brasil ${m.pontos - m.regiao}"><i style="width:${m.regiao / max * 100}%"></i><i class="br" style="width:${(m.pontos - m.regiao) / max * 100}%"></i></div></td>
+          <td data-l="Com seus clientes">${m.regiao ? `<div class="cell-title">${m.vendas} venda(s)</div><div class="cell-sub">${[m.pedidos && m.pedidos + ' pedido(s)', m.dias.length && (Math.round(media(m.dias)) ? 'vende em ' + Math.round(media(m.dias)) + ' dia(s)' : 'vende no mesmo dia')].filter(Boolean).join(' · ')}</div>` : '<span class="muted">Nenhuma ainda</span>'}</td>
+          <td data-l="No Brasil">${m.br ? `<div>${m.br.nota}</div>${m.br.preco ? `<div class="cell-sub">anunciado por ~${brl(m.br.preco)}</div>` : ''}` : '<span class="muted">Fora das pesquisas</span>'}</td>
+          <td class="num ${m.vendas ? (m.lucroMedio > 0 ? 'pos' : 'neg') : ''}" data-l="Seu lucro médio">${m.vendas ? brl(m.lucroMedio) : '—'}</td>
+          <td data-l="O que fazer"><span class="sk-pill ${m.dica.cls}">${m.dica.txt}</span><div class="cell-sub">${m.dica.sub}</div></td>
+          <td class="num erp-btns"><a class="btn sm" href="${olx(m.nome)}" target="_blank" rel="noopener">Ver na OLX ↗</a></td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+      <div class="cx-legenda rad-leg"><span><i style="background:var(--green)"></i>Seus clientes</span><span><i style="background:#71717a"></i>Brasil</span></div>
+      <p class="hint">Não existe pesquisa pública de venda de iPhone por cidade, então a parte da região vem da sua loja: cada venda vale 3 pontos, cada pedido vale 2 e a pesquisa nacional soma até 4.${vendas + pedidos < 20 ? ` Com ${vendas + pedidos} registro(s) ainda é uma pista, não uma certeza.` : ''} Fontes nacionais: ${MERCADO_BR.fontes.map(([n, u]) => `<a href="${u}" target="_blank" rel="noopener">${n}</a>`).join(' e ')}.</p>
+    </div>`;
+}
+
+function salvarProcura(form) {
+  const modelo = form.modelo.value;
+  if (!modelo) return toast('Escolha o modelo.');
+  // Fica na configuração da loja; o que passou de um ano não entra mais no radar.
+  const limite = somaDias(todayISO(), -365);
+  state.config.procuras = [...(state.config.procuras || []).filter(p => p.data >= limite), { id: uid(), data: todayISO(), modelo }];
+  save(); rerender(); toast('Pedido de ' + modelo + ' anotado.');
 }
 
 /* ---------- Recibo e WhatsApp ---------- */
@@ -3587,6 +3728,9 @@ document.addEventListener('click', e => {
       state.caixa.push({ id: uid(), data: todayISO(), tipo: c.diferenca > 0 ? 'entrada' : 'saida', categoria: CAT_AJUSTE, descricao: 'Ajuste da conferência com o banco', valor: Math.abs(c.diferenca) });
       save(); rerender(); return toast('Ajuste lançado. Caixa conferido.');
     }
+    case 'excluir-procura':
+      state.config.procuras = (state.config.procuras || []).filter(p => p.id !== id);
+      save(); rerender(); return toast('Pedido apagado.');
     case 'filtro-garantia': Object.assign(ui, { garantiaFiltro: el.dataset.v, garantiaBusca: '' }); return rerender();
     case 'filtro-boleto': ui.boletoFiltro = el.dataset.v; return rerender();
     case 'boleto-pagar': {
@@ -3651,7 +3795,7 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', e => {
   const form = e.target;
   e.preventDefault();
-  ({ aparelho: salvarAparelho, venda: salvarVenda, lancamento: salvarLancamento, config: salvarConfig, brinde: salvarBrinde, insumo: salvarInsumo, saque: salvarSaque, manutencao: salvarManutencao, retorno: salvarRetorno, preco: salvarPreco })[form.dataset.form]?.(form);
+  ({ aparelho: salvarAparelho, venda: salvarVenda, lancamento: salvarLancamento, config: salvarConfig, brinde: salvarBrinde, insumo: salvarInsumo, saque: salvarSaque, manutencao: salvarManutencao, retorno: salvarRetorno, preco: salvarPreco, procura: salvarProcura })[form.dataset.form]?.(form);
 });
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });

@@ -939,3 +939,18 @@ label.field textarea { font-weight: 400; line-height: 1.5; }
 .gar-meter { max-width: 130px; margin-top: 7px; }
 .gar-stats { grid-template-columns: repeat(3, 1fr); }
 @media (max-width: 760px) { .gar-stats { grid-template-columns: 1fr 1fr; } }
+
+/* Radar */
+.rad-form { display: flex; gap: 10px; flex-wrap: wrap; }
+.rad-form select { flex: 0 1 280px; min-width: 0; }
+.rad-pedidos { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.rad-pedidos span { display: inline-flex; align-items: center; gap: 6px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 6px 4px 12px; font-size: 13px; }
+.rad-pedidos em { font-style: normal; color: var(--muted); font-size: 12px; }
+.rad-pedidos button { font: inherit; background: none; border: 0; color: var(--muted); cursor: pointer; width: 24px; height: 24px; border-radius: 50%; }
+.rad-pedidos button:hover { color: var(--red); background: var(--red-soft); }
+.rad-mod { display: flex; align-items: center; gap: 10px; }
+.rad-mod > b { color: var(--muted); font-size: 12.5px; min-width: 24px; }
+.rad-barra { display: flex; gap: 2px; width: 100px; height: 8px; border-radius: 999px; overflow: hidden; background: #262626; }
+.rad-barra i { background: var(--green); }
+.rad-barra i.br { background: #71717a; }
+.rad-leg { margin: 32px 0 10px; }
