@@ -4116,7 +4116,13 @@
     return fetch(path, opts).then(function (resp) {
       return resp.json().catch(function () { return null; }).then(function (data) {
         if (!resp.ok) {
-          var err = new Error((data && data.message) || "Erro do servidor.");
+          // As rotas do admin respondem 404 "not_found", sem mensagem, quando a sessão
+          // não é (mais) de admin — por exemplo, depois de entrar como cliente ou
+          // na Wonner Loja neste mesmo navegador, que troca o login das duas telas.
+          var semAdmin = resp.status === 404 && path.indexOf("/api/admin/") === 0 && data && data.error === "not_found";
+          var err = new Error((data && data.message) || (semAdmin
+            ? "seu login de admin saiu neste navegador. Atualize a página e entre de novo com a conta de admin."
+            : path.indexOf("/api/admin/") === 0 ? "erro do servidor (código " + resp.status + ")." : "Erro do servidor."));
           err.status = resp.status;
           err.code = data && data.error;
           throw err;
