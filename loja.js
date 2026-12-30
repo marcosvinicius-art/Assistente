@@ -1752,21 +1752,32 @@ function renderGarantias() {
 // enxerga (vendas e pedidos de clientes); o Brasil, destas pesquisas publicadas.
 // Ao atualizar: trocar os números, as fontes e a data.
 const MERCADO_BR = {
-  data: 'dados de 2026',
+  data: 'pesquisado em 30/12/2026',
   fontes: [
     ['Mercado Phone', 'https://www.tecmundo.com.br/mercado/413979-brasileiros-trocam-celulares-novos-por-seminovos-premium-diz-relatorio.htm'],
     ['OLX', 'https://canaltech.com.br/smartphone/iphone-11-ainda-e-o-usado-mais-vendido-do-brasil-mesmo-apos-7-anos-do-lancamento/']
   ],
-  // forca: 0 a 4. preco: mediana dos anúncios de usados na OLX, jan–set/2026.
+  // O que as pessoas pesquisam, na ordem de cada levantamento.
+  buscas: [
+    { ic: '🛒', nome: 'Procurando usado', onde: 'Buscas na OLX em 2025', url: 'https://macmagazine.com.br/post/2026/02/02/olx-iphone-13-liderou-entre-smartphones-mais-vendidos-procurados-e-anunciados-em-2025/',
+      lista: [['iPhone 13', '1º'], ['iPhone 14 Pro Max', '2º'], ['iPhone 13 Pro Max', '3º'], ['iPhone 15 Pro Max', '4º']] },
+    { ic: '🔎', nome: 'Pesquisando no Google', onde: 'Entre todos os produtos, jan–out/2026', url: 'https://www.correiobraziliense.com.br/economia/2026/12/7548662-confira-lista-com-os-100-produtos-mais-buscados-pelos-brasileiros-no-google.html',
+      lista: [['iPhone 17', '4º'], ['iPhone 16', '5º'], ['iPhone 18', '22º']] }
+  ],
+  // forca: 0 a 4, puxada pelas buscas. preco: mediana dos anúncios de usados na OLX, jan–set/2026.
   modelos: {
-    'iPhone 13': { forca: 4, nota: '1º nas lojas (Mercado Phone)', preco: 2187 },
-    'iPhone 11': { forca: 4, nota: '1º na OLX', preco: 1001 },
-    'iPhone 15': { forca: 3, nota: 'Top 5 · +68% na OLX', preco: 3839 },
-    'iPhone 14': { forca: 3, nota: 'Top 5 · +49% na OLX', preco: 2876 },
-    'iPhone 15 Pro Max': { forca: 3, nota: 'Top 5 nas lojas' },
-    'iPhone 17 Pro Max': { forca: 3, nota: '3º nas lojas' },
-    'iPhone 16': { forca: 2, nota: 'O que mais cresce: +107% na OLX', preco: 4841 },
-    'iPhone 12': { forca: 1, nota: '+19% na OLX', preco: 1501 }
+    'iPhone 13': { forca: 4, nota: '1º nas buscas da OLX', preco: 2187 },
+    'iPhone 14 Pro Max': { forca: 3, nota: '2º nas buscas da OLX' },
+    'iPhone 13 Pro Max': { forca: 3, nota: '3º nas buscas da OLX' },
+    'iPhone 15 Pro Max': { forca: 3, nota: '4º nas buscas da OLX' },
+    'iPhone 17': { forca: 3, nota: 'iPhone mais buscado no Google' },
+    'iPhone 16': { forca: 3, nota: '2º iPhone no Google', preco: 4841 },
+    'iPhone 11': { forca: 2, nota: '1º em vendas na OLX', preco: 1001 },
+    'iPhone 14': { forca: 2, nota: 'Vendas +49% na OLX', preco: 2876 },
+    'iPhone 15': { forca: 2, nota: 'Vendas +68% na OLX', preco: 3839 },
+    'iPhone 17 Pro Max': { forca: 2, nota: '3º em vendas nas lojas' },
+    'iPhone 18': { forca: 1, nota: '3º iPhone no Google' },
+    'iPhone 12': { forca: 1, nota: 'Vendas +19% na OLX', preco: 1501 }
   }
 };
 const RADAR_DIAS = 180;
@@ -1843,13 +1854,23 @@ function renderRadar() {
 
   return `
     <div class="pf-topo">
-      <div><h2>iPhones mais procurados · ${nomeReg}</h2><p>Suas vendas e os pedidos dos seus clientes, comparados com o que mais vende no Brasil</p></div>
+      <div><h2>iPhones mais procurados · ${nomeReg}</h2><p>Suas vendas e os pedidos dos seus clientes, comparados com o que mais se busca no Brasil</p></div>
       <div class="toolbar"><a class="btn" href="${trends}" target="_blank" rel="noopener">Buscas no Google${reg && reg.uf ? ' em ' + reg.uf : ''} ↗</a></div>
     </div>
     <div class="sk-stats gar-stats">
       ${stat('🔥', 'amber', 'Mais comprado com você', daRegiao ? daRegiao.nome : '—', daRegiao ? `${daRegiao.vendas} venda(s) · ${daRegiao.pedidos} pedido(s)` : 'Ainda sem vendas de iPhone')}
       ${stat('🛒', 'green', 'Para comprar agora', comprar.length ? comprar[0].nome : '—', comprar.length ? (comprar.length > 1 ? `e mais ${comprar.length - 1} modelo(s) com procura` : 'Tem procura e você está sem') : 'Nada com procura faltando')}
-      ${stat('📍', 'blue', 'Base da sua região', vendas + pedidos, `${vendas} venda(s) e ${pedidos} pedido(s) em 6 meses`)}
+      ${stat('🔎', 'blue', 'Usado mais buscado no Brasil', MERCADO_BR.buscas[0].lista[0][0], '1º nas buscas da OLX')}
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>O que os clientes mais pesquisam</h3><p>Buscas no Brasil todo, ${MERCADO_BR.data}</p></div></div>
+      <div class="rad-buscas">${MERCADO_BR.buscas.map(b => `<section>
+        <h4>${b.ic} ${b.nome}</h4><p class="hint">${b.onde} · <a href="${b.url}" target="_blank" rel="noopener">fonte ↗</a></p>
+        <ol>${b.lista.map(([nome, pos]) => {
+          const m = lista.find(x => x.nome === nome);
+          return `<li><b>${pos}</b><span>${esc(nome)}</span>${m && m.estoque ? `<em class="sk-pill sk-blue">Você tem ${m.estoque}</em>` : '<em class="muted">Você não tem</em>'}</li>`;
+        }).join('')}</ol>
+      </section>`).join('')}</div>
     </div>
     <div class="card">
       <div class="card-head"><div><h3>Cliente pediu e você não tinha?</h3><p>Anote na hora. É isso que mostra o que falta na sua região</p></div></div>
@@ -1860,7 +1881,7 @@ function renderRadar() {
       ${procuras.length ? `<div class="rad-pedidos">${procuras.map(p => `<span>${esc(p.modelo)} <em>${fmtDate(p.data).slice(0, 5)}</em><button type="button" data-action="excluir-procura" data-id="${p.id}" aria-label="Apagar pedido de ${esc(p.modelo)}" title="Apagar">×</button></span>`).join('')}</div>` : ''}
     </div>
     <div class="card sk-painel">
-      <div class="card-head"><div><h3>Ranking</h3><p>Últimos 6 meses na sua loja + pesquisas nacionais (${MERCADO_BR.data})</p></div></div>
+      <div class="card-head"><div><h3>Ranking</h3><p>Últimos 6 meses na sua loja + buscas e vendas no Brasil</p></div></div>
       <div class="table-wrap"><table class="erp-tabela sk-tabela">
         <thead><tr><th>Modelo</th><th>Procura</th><th>Com seus clientes</th><th>No Brasil</th><th class="num">Seu lucro médio</th><th>O que fazer</th><th class="erp-btns"></th></tr></thead>
         <tbody>${lista.map((m, i) => `<tr>
@@ -1874,7 +1895,7 @@ function renderRadar() {
         </tr>`).join('')}</tbody>
       </table></div>
       <div class="cx-legenda rad-leg"><span><i style="background:var(--green)"></i>Seus clientes</span><span><i style="background:#71717a"></i>Brasil</span></div>
-      <p class="hint">Não existe pesquisa pública de venda de iPhone por cidade, então a parte da região vem da sua loja: cada venda vale 3 pontos, cada pedido vale 2 e a pesquisa nacional soma até 4.${vendas + pedidos < 20 ? ` Com ${vendas + pedidos} registro(s) ainda é uma pista, não uma certeza.` : ''} Fontes nacionais: ${MERCADO_BR.fontes.map(([n, u]) => `<a href="${u}" target="_blank" rel="noopener">${n}</a>`).join(' e ')}.</p>
+      <p class="hint">Não encontrei dado público de iPhone por cidade, então a parte da região vem da sua loja: cada venda vale 3 pontos, cada pedido vale 2 e as buscas no Brasil somam até 4.${vendas + pedidos < 20 ? ` Com ${vendas + pedidos} registro(s) ainda é uma pista, não uma certeza.` : ''} Vendas e preços no Brasil: ${MERCADO_BR.fontes.map(([n, u]) => `<a href="${u}" target="_blank" rel="noopener">${n}</a>`).join(' e ')}.</p>
     </div>`;
 }
 

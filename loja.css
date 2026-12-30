@@ -954,3 +954,11 @@ label.field textarea { font-weight: 400; line-height: 1.5; }
 .rad-barra i { background: var(--green); }
 .rad-barra i.br { background: #71717a; }
 .rad-leg { margin: 32px 0 10px; }
+.rad-buscas { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 40px; }
+.rad-buscas h4 { font-size: 14px; margin: 0 0 2px; }
+.rad-buscas ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.rad-buscas li { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 13.5px; }
+.rad-buscas li b { min-width: 30px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rad-buscas li span { flex: 1; font-weight: 600; }
+.rad-buscas li em { font-style: normal; font-size: 12px; }
+@media (max-width: 760px) { .rad-buscas { grid-template-columns: 1fr; gap: 22px; } }
